@@ -4,7 +4,6 @@ import {
   loadDemandActual,
   loadDemandDayAhead,
   loadDemandLead,
-  loadDispatch,
   loadHourAhead,
   loadPeakDemand,
   loadPredispatch,
@@ -13,10 +12,12 @@ import {
   regionName,
 } from './data.js';
 import { drawChart } from './chart.js';
+import { loadLive, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
 
-const REFRESH = 30_000;
+// Everything except the live dispatch, which has its own faster schedule
+const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
 const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview' };
 // How many days back each report folder goes
@@ -61,6 +62,15 @@ const ROTATION = { up: 0, right: 90, down: 180, left: 270 };
 
 const at = ({ x, y }) => `left:${x}%;top:${y}%`;
 
+let live = null; // the latest dispatch, once loaded
+
+function drawTabs() {
+  for (const button of document.querySelectorAll('#tabs button')) {
+    const price = live?.regions[button.value]?.price;
+    $('small', button).textContent = live ? (price === undefined ? formatTime(live.time) : dollars(price)) : '';
+  }
+}
+
 function regionCard(id, data) {
   return `<section class="card region" style="${at(CARDS[id])}">
     <h2>${regionName(id)}</h2>
@@ -85,33 +95,15 @@ const tiles = (content) =>
   `<div class="tiles">${REGIONS.map((id) => `<div class="card"><h3>${regionName(id)}</h3>${content(id)}</div>`).join('')}</div>`;
 
 async function renderHome(isCurrent) {
-  const outlook = Promise.allSettled([loadHourAhead(), loadPeakDemand()]);
-  const { time, regions, links } = await loadDispatch();
-  if (!isCurrent()) return;
-
   if (!$('.map')) {
     main.innerHTML = `<div class="map">
         <svg viewBox="${MAP_VIEWBOX}" aria-hidden="true">${Object.values(STATE_PATHS).map((d) => `<path d="${d}"/>`).join('')}</svg>
         <div class="overlay"></div>
       </div>
       <div class="outlook"></div>`;
+    drawMap();
   }
-  const stale = nemNow() - time > 15 * MINUTE;
-  $('.overlay').innerHTML = `<section class="key-card">
-      <h2>Dispatch overview</h2>
-      <p>Dispatch interval:<br><b>${formatDateTime(time)}</b>${stale ? '<br><b>Data is running late</b>' : ''}</p>
-      <ul>
-        <li>${icon('price')} Price ($/MWh)</li>
-        <li>${icon('demand')} Demand &amp; NS gen</li>
-        <li>${icon('bolt')} Sched generation</li>
-        <li>${icon('renew')} SS wind &amp; solar</li>
-        <li class="limit"><svg class="icon"><use href="#i-arrow"/></svg> Flow at limit</li>
-      </ul>
-    </section>
-    ${REGIONS.map((id) => regionCard(id, regions[id])).join('')}
-    ${Object.entries(links).map(([id, link]) => linkCard(id, link)).join('')}`;
-
-  const [ahead, peak] = await outlook;
+  const [ahead, peak] = await Promise.allSettled([loadHourAhead(), loadPeakDemand()]);
   if (!isCurrent()) return;
   const missing = '<p>Unavailable</p>';
   $('.outlook').innerHTML = `<h2>Outlook</h2>
@@ -125,6 +117,25 @@ async function renderHome(isCurrent) {
       const point = peak.value?.[id];
       return point ? `<p>${mwParts(point[1])}</p><small>${when(point[0])}</small>` : missing;
     })}`;
+}
+
+function drawMap() {
+  if (!live || !$('.overlay')) return;
+  const { time, regions, links } = live;
+  const stale = nemNow() - time > 15 * MINUTE;
+  $('.overlay').innerHTML = `<section class="key-card">
+      <h2>Dispatch overview</h2>
+      <p>Dispatch interval:<br><b>${formatDateTime(time)}</b>${stale ? '<br><b>Data is running late</b>' : ''}</p>
+      <ul>
+        <li>${icon('price')} Price ($/MWh)</li>
+        <li>${icon('demand')} Demand</li>
+        <li>${icon('bolt')} Sched generation</li>
+        <li>${icon('renew')} SS wind &amp; solar</li>
+        <li class="limit"><svg class="icon"><use href="#i-arrow"/></svg> Flow at limit</li>
+      </ul>
+    </section>
+    ${REGIONS.map((id) => regionCard(id, regions[id])).join('')}
+    ${Object.entries(links).map(([id, link]) => linkCard(id, link)).join('')}`;
 }
 
 /** Tabs, heading and chart holder shared by the chart views. Kept across refreshes. */
@@ -203,7 +214,7 @@ const REGION_COLORS = { QLD1: 'var(--blue)', NSW1: 'var(--orange)', VIC1: 'var(-
 async function renderPrices(isCurrent) {
   const { region, shown } = state;
   const day = viewDay();
-  const live = !state.day;
+  const today = !state.day;
   chartPage(
     `${scope()} spot price${region === 'NEM' ? 's by region' : ''} ($/MWh)`,
     dayPicker(`<label><input type="checkbox" id="clip"${state.clipSpikes ? ' checked' : ''}> Trim to ${axisDollars(CLIP[0])} – ${axisDollars(CLIP[1])}</label>`),
@@ -212,10 +223,16 @@ async function renderPrices(isCurrent) {
     loadPriceHistory(day, (count, total) => {
       if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
     }),
-    live ? loadHourAhead() : null,
-    live ? loadPredispatch() : null,
+    today ? loadHourAhead() : null,
+    today ? loadPredispatch() : null,
   ]);
   if (!isCurrent()) return;
+  // The live price arrives minutes before the trading report
+  if (today && live && startOfDay(live.time - 1) === day) {
+    for (const id of REGIONS) {
+      if (live.time > (history[id].at(-1)?.[0] ?? 0)) history[id].push([live.time, live.regions[id].price]);
+    }
+  }
 
   const last = history[REGIONS[0]].at(-1)?.[0] ?? day;
   updated(last > day ? `Actual prices to ${formatDateTime(last)}` : 'No prices published yet');
@@ -232,12 +249,12 @@ async function renderPrices(isCurrent) {
       id: `-${id}`,
       name: regionName(id),
       color: REGION_COLORS[id],
-      points: live ? [...history[id], ...forecast(id).flat()] : history[id],
+      points: today ? [...history[id], ...forecast(id).flat()] : history[id],
       hidden: hidden(id),
     }));
   } else {
     series = [{ id: '-actual', name: 'Actual', color: 'var(--red)', points: history[region], hidden: hidden('actual') }];
-    if (live) {
+    if (today) {
       const [near, far] = forecast(region);
       const joined = (from, points) => (from && points.length ? [from, ...points] : points);
       series.push(
@@ -246,7 +263,7 @@ async function renderPrices(isCurrent) {
       );
     }
   }
-  const end = Math.max(day + DAY, ...(live ? predispatch[REGIONS[0]].map((p) => p[0]) : []));
+  const end = Math.max(day + DAY, ...(today ? predispatch[REGIONS[0]].map((p) => p[0]) : []));
   drawChart($('.chart'), {
     label: `${scope()} spot price`,
     start: day,
@@ -265,10 +282,10 @@ async function renderPrices(isCurrent) {
     return [prices.at(-1), average, Math.min(...prices), Math.max(...prices)].map((v) => `<td>${dollars(v)}</td>`).join('');
   };
   $('.extra').innerHTML = `<div class="scroller"><table>
-      <thead><tr><th>Region</th><th>${live ? 'Latest' : 'Last'}</th><th>Average</th><th>Low</th><th>High</th></tr></thead>
+      <thead><tr><th>Region</th><th>${today ? 'Latest' : 'Last'}</th><th>Average</th><th>Low</th><th>High</th></tr></thead>
       <tbody>${REGIONS.map((id) => `<tr><th>${regionName(id)}</th>${stats(id)}</tr>`).join('')}</tbody>
     </table></div>
-    ${live ? '<p class="note">Prices to the right of the dashed line are AEMO forecasts.</p>' : ''}`;
+    ${today ? '<p class="note">Prices to the right of the dashed line are AEMO forecasts.</p>' : ''}`;
 }
 
 async function renderSupply(isCurrent) {
@@ -315,6 +332,39 @@ async function renderSupply(isCurrent) {
 
 const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices };
 
+const problems = {};
+
+function showProblem(source, error) {
+  problems[source] = error;
+  const problem = problems.live ?? problems.view;
+  status.hidden = !problem;
+  if (problem) status.textContent = `Couldn't load the latest data from AEMO. Still trying. (${problem.message})`;
+}
+
+let liveTimer;
+
+/** Fetch the latest dispatch, then book the next look for when a new one is due. */
+async function pollLive() {
+  clearTimeout(liveTimer);
+  let delay = 5000;
+  try {
+    const latest = await loadLive();
+    showProblem('live', null);
+    if (latest.time > (live?.time ?? 0)) {
+      live = latest;
+      drawTabs();
+      if (state.view === 'prices' && !busy()) render();
+    }
+    delay = nextPoll(live.time, nemNow());
+  } catch (error) {
+    console.error(error);
+    showProblem('live', error);
+  }
+  drawMap(); // also brings up the late notice
+  clearTimeout(liveTimer);
+  if (!document.hidden) liveTimer = setTimeout(pollLive, delay);
+}
+
 async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
@@ -329,12 +379,11 @@ async function render() {
   }
   try {
     await VIEWS[state.view](isCurrent);
-    if (isCurrent()) status.hidden = true;
+    if (isCurrent()) showProblem('view', null);
   } catch (error) {
     console.error(error);
     if (!isCurrent()) return;
-    status.textContent = `Couldn't load the latest data from NEMWeb. Retrying every 30 seconds. (${error.message})`;
-    status.hidden = false;
+    showProblem('view', error);
   }
 }
 
@@ -344,6 +393,7 @@ function navigate() {
   if (next !== state.view || !main.childElementCount) {
     state.day = null;
     state.shown.clear();
+    problems.view = null;
     delete main.dataset.key;
     main.innerHTML = '<p class="loading">Loading…</p>';
   }
@@ -352,7 +402,7 @@ function navigate() {
   render();
 }
 
-$('#tabs').innerHTML = TABS.map((id) => `<button type="button" value="${id}">${id === 'NEM' ? id : regionName(id)}</button>`).join('');
+$('#tabs').innerHTML = TABS.map((id) => `<button type="button" value="${id}">${id === 'NEM' ? id : regionName(id)}<small></small></button>`).join('');
 $('#tabs').addEventListener('click', (event) => {
   if (event.target.value) location.hash = `${state.view}/${event.target.value}`;
 });
@@ -363,7 +413,11 @@ const refresh = () => {
   if (!document.hidden && !busy()) render();
 };
 setInterval(refresh, REFRESH);
-document.addEventListener('visibilitychange', refresh);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  pollLive();
+  refresh();
+});
 window.addEventListener('hashchange', navigate);
 let width = innerWidth;
 window.addEventListener('resize', () => {
@@ -372,3 +426,4 @@ window.addEventListener('resize', () => {
   render();
 });
 navigate();
+pollLive();

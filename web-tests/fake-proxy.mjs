@@ -43,7 +43,7 @@ const FOLDERS = {
         table('DISPATCH.PRICE', 'SETTLEMENTDATE,REGIONID,INTERVENTION,RRP', perRegion((r) => [quoted(t), r, 0, PRICE[r]])),
         table(
           'DISPATCH.REGIONSUM',
-          'SETTLEMENTDATE,REGIONID,INTERVENTION,DEMAND_AND_NONSCHEDGEN,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW',
+          'SETTLEMENTDATE,REGIONID,INTERVENTION,TOTALDEMAND,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW',
           perRegion((r) => [quoted(t), r, 0, 7000, 6500, 1500]),
         ),
         table('DISPATCH.INTERCONNECTORRES', 'SETTLEMENTDATE,INTERCONNECTORID,INTERVENTION,MWFLOW,EXPORTLIMIT,IMPORTLIMIT', [
@@ -124,9 +124,30 @@ const FOLDERS = {
 
 const fileName = (folder, t) => `${folder.prefix}${stamp(t)}_0000000555000000.zip`;
 
+/** AEMO dashboard summary for an interval, given as minutes past midnight. */
+export function dashboard(minutes = 1030, prices = PRICE) {
+  const settlementDate = new Date(TODAY + minutes * MINUTE).toISOString().replace('.000Z', '+10:00');
+  const flow = (name, value, exportlimit, importlimit) => ({ name, value, exportlimit, importlimit });
+  const interconnectorFlows = JSON.stringify([flow('V-SA', 109.5, 109.5, -600), flow('NSW1-QLD1', -442, 600, -1150)]);
+  return {
+    data: {
+      summary: REGIONS.map((regionId) => ({
+        settlementDate,
+        regionId,
+        price: prices[regionId],
+        totalDemand: 7000,
+        scheduledGeneration: 5000,
+        semischeduledGeneration: 1500,
+        interconnectorFlows,
+      })),
+    },
+  };
+}
+
 /** Answer a proxy URL as { status, type, body }. */
 export function respond(url) {
   const { pathname, searchParams } = new URL(url);
+  if (pathname === '/dashboard/config') return { status: 200, type: 'application/json', body: '{"xApiKey":"test-key"}' };
   const path = pathname.replace('/Reports/CURRENT/', '');
   const slash = path.lastIndexOf('/');
   const folder = FOLDERS[path.slice(0, slash)];

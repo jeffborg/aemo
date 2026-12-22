@@ -20,6 +20,10 @@ export function physicalRun(rows) {
   return intervened.length ? intervened : rows;
 }
 
+/** Import limits are signed the same way as flow. */
+export const isAtLimit = (flow, exportLimit, importLimit) =>
+  Math.abs(flow) >= 1 && (flow >= exportLimit - 0.5 || flow <= importLimit + 0.5);
+
 export function summariseDispatch(tables) {
   const prices = byRegion(pricingRun(tables['DISPATCH.PRICE']));
   const sums = byRegion(physicalRun(tables['DISPATCH.REGIONSUM']));
@@ -29,7 +33,7 @@ export function summariseDispatch(tables) {
     const semiScheduled = +sum.SEMISCHEDULE_CLEAREDMW;
     regions[id] = {
       price: +prices[id].RRP,
-      demand: +sum.DEMAND_AND_NONSCHEDGEN,
+      demand: +sum.TOTALDEMAND,
       scheduled: +sum.DISPATCHABLEGENERATION - semiScheduled,
       semiScheduled,
     };
@@ -37,10 +41,7 @@ export function summariseDispatch(tables) {
   const links = {};
   for (const row of physicalRun(tables['DISPATCH.INTERCONNECTORRES'])) {
     const flow = +row.MWFLOW;
-    // Import limits are signed the same way as flow
-    const atLimit =
-      Math.abs(flow) >= 1 && (flow >= +row.EXPORTLIMIT - 0.5 || flow <= +row.IMPORTLIMIT + 0.5);
-    links[row.INTERCONNECTORID] = { flow, atLimit };
+    links[row.INTERCONNECTORID] = { flow, atLimit: isAtLimit(flow, +row.EXPORTLIMIT, +row.IMPORTLIMIT) };
   }
   return { time: parseTime(tables['DISPATCH.PRICE'][0].SETTLEMENTDATE), regions, links };
 }

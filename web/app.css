@@ -84,6 +84,7 @@ h1 { font-size: 1.3rem; font-weight: 500; padding: 14px 16px; max-width: 900px; 
   background: none; border: 0; border-bottom: 3px solid transparent;
   color: #c3cedb; font: inherit; cursor: pointer;
 }
+#tabs small { display: block; color: inherit; font-size: .7rem; min-height: 1.4em; font-variant-numeric: tabular-nums; }
 #tabs button[aria-pressed=true] { color: #fff; border-color: #fff; }
 #status { background: #8e2424; color: #fff; padding: 10px 16px; font-size: .9rem; }
 main { max-width: 900px; margin: auto; }

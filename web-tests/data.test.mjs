@@ -12,7 +12,7 @@ function dispatch(runs) {
   return {
     'DISPATCH.PRICE': rows((run) => ({ SETTLEMENTDATE, RRP: run.price })),
     'DISPATCH.REGIONSUM': rows((run) => ({
-      DEMAND_AND_NONSCHEDGEN: run.demand,
+      TOTALDEMAND: run.demand,
       DISPATCHABLEGENERATION: '900',
       SEMISCHEDULE_CLEAREDMW: '200',
     })),

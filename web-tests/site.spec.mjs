@@ -1,21 +1,30 @@
 // The site in a real browser, against the fake proxy.
 import { expect, test } from '@playwright/test';
 
-import { NOW, respond } from './fake-proxy.mjs';
+import { NOW, dashboard, respond } from './fake-proxy.mjs';
+
+const PROXY = /\/(Reports|dashboard)\//;
+const DASHBOARD = 'https://dashboards.public.aemo.com.au/**';
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'x-api-key' };
 
 let requests;
+let summary;
+
+function fromProxy(route) {
+  requests++;
+  const { status, type, body } = respond(route.request().url());
+  return route.fulfill({ status, contentType: type, body, headers: CORS });
+}
 
 test.beforeEach(async ({ page }) => {
   requests = 0;
+  summary = dashboard();
   page.on('pageerror', (error) => {
     throw error;
   });
   await page.clock.install({ time: NOW });
-  await page.route('**/Reports/**', (route) => {
-    requests++;
-    const { status, type, body } = respond(route.request().url());
-    return route.fulfill({ status, contentType: type, body, headers: { 'Access-Control-Allow-Origin': '*' } });
-  });
+  await page.route(PROXY, fromProxy);
+  await page.route(DASHBOARD, (route) => route.fulfill({ json: summary, headers: CORS }));
 });
 
 const tile = (page, region) => page.locator('.region', { has: page.getByRole('heading', { name: region }) });
@@ -69,7 +78,7 @@ test('tooltip stays on screen and shows values', async ({ page }) => {
 
 test('prices show actuals and forecasts, and spikes can be trimmed', async ({ page }) => {
   await page.goto('/#prices/VIC1');
-  await expect(page.locator('.updated')).toHaveText('Actual prices to 22/12/2026 17:05');
+  await expect(page.locator('.updated')).toHaveText('Actual prices to 22/12/2026 17:10');
   await expect(page.locator('.line')).toHaveCount(3);
   await expect(page.locator('.plot')).toContainText('$20,000');
   await page.locator('#clip').check();
@@ -87,19 +96,48 @@ test('supply lists fuels and battery charging', async ({ page }) => {
   await expect(row('Total')).toContainText('1,100 MW');
 });
 
-test('keeps the last data and says so when NEMWeb fails, then recovers', async ({ page }) => {
+// The 17:15 interval is first asked for at 17:10:15. Going much further in one step
+// would trip the request timeout, as the clock moves faster than the responses.
+const untilDue = (page) => page.clock.runFor(3 * 60_000 + 15_000);
+
+test('a new price appears within seconds of being published', async ({ page }) => {
+  await page.goto('/');
+  await expect(tile(page, 'NSW')).toContainText('$97.00');
+  await untilDue(page);
+  await expect(tile(page, 'NSW')).toContainText('$97.00');
+  summary = dashboard(1035, { NSW1: 1234.5, QLD1: 1, SA1: 2, TAS1: 3, VIC1: 4 });
+  await expect(tile(page, 'NSW')).toContainText('$1,234.50');
+  await expect(page.locator('.key-card')).toContainText('17:15');
+});
+
+test('live prices show on the region tabs and extend the price chart', async ({ page }) => {
+  await page.goto('/#prices');
+  await expect(page.locator('#tabs button', { hasText: 'SA' })).toContainText('-$7.01');
+  summary = dashboard(1035);
+  await untilDue(page);
+  await expect(page.locator('.updated')).toHaveText('Actual prices to 22/12/2026 17:15');
+});
+
+test('falls back to NEMWeb when the dashboard refuses', async ({ page }) => {
+  await page.route(DASHBOARD, (route) => route.fulfill({ status: 401, headers: CORS }));
   await page.goto('/');
   await expect(tile(page, 'SA')).toContainText('-$7.01');
-  await page.route('**/Reports/**', (route) => route.fulfill({ status: 404 }));
-  await page.clock.runFor(31_000);
+  await expect(page.locator('#status')).toBeHidden();
+});
+
+test('keeps the last price and says so when everything fails, then recovers', async ({ page }) => {
+  await page.goto('/');
+  await expect(tile(page, 'SA')).toContainText('-$7.01');
+  const fail = (route) => route.fulfill({ status: 404, headers: CORS });
+  await page.route(PROXY, fail);
+  await page.route(DASHBOARD, fail);
+  await untilDue(page);
   await expect(page.locator('#status')).toContainText("Couldn't load the latest data");
   await expect(tile(page, 'SA')).toContainText('-$7.01');
-  await page.unroute('**/Reports/**');
-  await page.route('**/Reports/**', (route) => {
-    const { status, type, body } = respond(route.request().url());
-    return route.fulfill({ status, contentType: type, body, headers: { 'Access-Control-Allow-Origin': '*' } });
-  });
-  await page.clock.runFor(31_000);
+  await page.unroute(PROXY, fail);
+  await page.unroute(DASHBOARD, fail);
+  summary = dashboard(1035);
+  await expect(page.locator('.key-card')).toContainText('17:15', { timeout: 10_000 });
   await expect(page.locator('#status')).toBeHidden();
 });
 
