@@ -14,6 +14,7 @@ import {
 import { drawChart, isGesturing } from './chart.js';
 import { loadLive, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
+import { attachMenu } from './menu.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
 import { attachMapZoom } from './zoom.js';
 
@@ -425,7 +426,8 @@ function navigate() {
 
 $('#tabs').innerHTML = TABS.map((id) => `<button type="button" value="${id}">${id === 'NEM' ? id : regionName(id)}<small></small></button>`).join('');
 $('#tabs').addEventListener('click', (event) => {
-  if (event.target.value) location.hash = `${state.view}/${event.target.value}`;
+  const button = event.target.closest('button'); // the tap may land on the price inside it
+  if (button) location.hash = `${state.view}/${button.value}`;
 });
 
 // Don't redraw underneath someone reading a tooltip or table
@@ -446,5 +448,6 @@ window.addEventListener('resize', () => {
   width = innerWidth;
   render();
 });
+attachMenu($('#menu-button'), $('#menu'));
 navigate();
 pollLive();

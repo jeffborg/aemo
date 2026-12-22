@@ -62,6 +62,59 @@ test('changing region and day', async ({ page }) => {
   await expect(page.locator('.empty')).toBeVisible();
 });
 
+test('tapping the price on a region tab picks that region', async ({ page }) => {
+  for (const view of ['demand', 'supply', 'prices']) {
+    await page.goto(`/#${view}/NEM`);
+    const tab = page.locator('#tabs button', { hasText: 'SA' });
+    await expect(tab).toContainText('-$7.01');
+    await tab.locator('small').click();
+    await expect(tab).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.chart-title')).toHaveText(/^SA/);
+  }
+});
+
+const theme = (page) => page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]);
+const LIGHT = ['light', 'rgb(225, 231, 233)'];
+const DARK = ['dark', 'rgb(20, 26, 32)'];
+
+test('theme follows the device until one is chosen, which is remembered', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  expect(await theme(page)).toEqual(DARK);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => theme(page)).toEqual(LIGHT);
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.getByRole('radio', { name: 'Auto' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Dark' }).check();
+  expect(await theme(page)).toEqual(DARK);
+  await page.reload();
+  expect(await theme(page)).toEqual(DARK);
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Auto' }).check();
+  expect(await theme(page)).toEqual(LIGHT);
+});
+
+test('menu closes on Escape, a tap elsewhere or a change of view', async ({ page }) => {
+  await page.goto('/');
+  const button = page.getByRole('button', { name: 'Menu' });
+  const menu = page.locator('#menu');
+  const leave = [
+    () => page.keyboard.press('Escape'),
+    () => page.locator('h1').click(),
+    () => page.getByRole('link', { name: 'Demand' }).click(),
+    () => button.click(),
+  ];
+  for (const close of leave) {
+    await button.click();
+    await expect(menu).toBeVisible();
+    await close();
+    await expect(menu).toBeHidden();
+  }
+});
+
 test('tooltip stays on screen and shows values', async ({ page }) => {
   await page.goto('/#demand');
   const chart = page.locator('.plot svg');
