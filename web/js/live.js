@@ -1,34 +1,17 @@
 // The current 5 minute dispatch, as soon as AEMO publishes it.
 //
-// AEMO's dashboard API is called straight from the browser. It needs the key from the
-// dashboard's own public config, which nemweb-proxy passes on. NEMWeb is the fallback.
+// Two sources publish each interval within seconds of each other, and either can be
+// first or be throttling, so both are asked and the newest answer wins.
 import { PROXY } from '../config.js';
 import { REGIONS, isAtLimit, loadDispatch } from './data.js';
-import { MINUTE, nemNow, parseTime } from './time.js';
+import { MINUTE, parseTime } from './time.js';
 
-const SUMMARY = 'https://dashboards.public.aemo.com.au/NEM/v1/PWS/NEMDashboard/elecSummary';
 const TIMEOUT = 5000;
 
-let key;
-
-async function getKey() {
-  const response = await fetch(`${PROXY}/dashboard/config`, { signal: AbortSignal.timeout(TIMEOUT) });
-  if (!response.ok) throw new Error(`Dashboard key unavailable (${response.status})`);
-  return (await response.json()).xApiKey;
-}
-
-async function fetchSummary() {
-  const request = async () => {
-    key ??= await getKey();
-    return fetch(SUMMARY, { headers: { 'x-api-key': key }, signal: AbortSignal.timeout(TIMEOUT) });
-  };
-  let response = await request();
-  if (response.status === 401 || response.status === 403) {
-    key = undefined; // AEMO may have changed it
-    response = await request();
-  }
+async function loadDashboard() {
+  const response = await fetch(`${PROXY}/live`, { signal: AbortSignal.timeout(TIMEOUT) });
   if (!response.ok) throw new Error(`AEMO dashboard returned ${response.status}`);
-  return response.json();
+  return summariseDashboard(await response.json());
 }
 
 /** The same shape as data.js's summariseDispatch. */
@@ -53,20 +36,21 @@ export function summariseDashboard({ data }) {
   return { time, regions, links };
 }
 
-export async function loadLive() {
-  let live;
+/** Resolves with the first answer newer than `since`, or else the newest there is. */
+export async function loadLive(since = 0) {
+  const sources = [loadDashboard(), loadDispatch()];
+  const fresh = sources.map(async (source) => {
+    const live = await source;
+    if (live.time <= since) throw new Error('Nothing new');
+    return live;
+  });
   try {
-    live = summariseDashboard(await fetchSummary());
-    if (nemNow() - live.time < 3 * MINUTE) return live;
-  } catch (error) {
-    console.warn('AEMO dashboard unavailable, using NEMWeb', error);
-  }
-  try {
-    const dispatch = await loadDispatch();
-    return live && live.time >= dispatch.time ? live : dispatch;
-  } catch (error) {
-    if (live) return live;
-    throw error;
+    return await Promise.any(fresh);
+  } catch {
+    const results = await Promise.allSettled(sources);
+    const found = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+    if (!found.length) throw results[1].reason;
+    return found.reduce((a, b) => (b.time > a.time ? b : a));
   }
 }
 
@@ -78,6 +62,6 @@ export function nextPoll(time, now) {
   const due = time + 15_000;
   if (now < due) return due - now;
   const late = now - due;
-  if (late < 2 * MINUTE) return 2000;
+  if (late < 2 * MINUTE) return 3000;
   return late < 10 * MINUTE ? 10_000 : 30_000;
 }

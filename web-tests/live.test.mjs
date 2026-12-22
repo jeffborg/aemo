@@ -8,17 +8,16 @@ import { NOW, dashboard, respond } from './fake-proxy.mjs';
 
 const AT_1710 = Date.UTC(2026, 11, 22, 17, 10);
 let summary;
-let calls;
+let down;
 
 beforeEach(() => {
   mock.reset();
-  mock.method(console, 'warn', () => {});
   mock.timers.enable({ apis: ['Date'], now: NOW });
-  calls = [];
+  down = false;
   summary = () => Response.json(dashboard());
-  mock.method(globalThis, 'fetch', async (url, options) => {
-    calls.push(url);
-    if (url.includes('elecSummary')) return summary(options);
+  mock.method(globalThis, 'fetch', async (url) => {
+    if (url.endsWith('/live')) return summary();
+    if (down) return new Response('', { status: 404 });
     const { status, type, body } = respond(url);
     return new Response(body, { status, headers: { 'Content-Type': type } });
   });
@@ -28,25 +27,26 @@ test('the dashboard and NEMWeb describe dispatch identically', async () => {
   assert.deepEqual(summariseDashboard(dashboard()), await loadDispatch());
 });
 
-test('uses the dashboard alone when it is up to date', async () => {
-  const live = await loadLive();
-  assert.equal(live.time, AT_1710);
-  assert.ok(!calls.some((url) => url.includes('/Reports/')));
+test('takes the dashboard when it has the newer interval', async () => {
+  summary = () => Response.json(dashboard(1035));
+  assert.equal((await loadLive(AT_1710)).time, AT_1710 + 5 * MINUTE);
 });
 
-test('fetches a new key once if the old one is refused', async () => {
-  let refusals = 1;
-  summary = () => (refusals-- > 0 ? new Response('', { status: 401 }) : Response.json(dashboard()));
+test('takes NEMWeb when the dashboard is behind or throttling', async () => {
+  summary = () => Response.json(dashboard(1025));
+  assert.equal((await loadLive(AT_1710 - 5 * MINUTE)).time, AT_1710);
+  summary = () => new Response('', { status: 429 });
   assert.equal((await loadLive()).time, AT_1710);
-  assert.equal(calls.filter((url) => url.includes('/dashboard/config')).length, 1);
-  assert.ok(!calls.some((url) => url.includes('/Reports/')));
 });
 
-test('falls back to NEMWeb when the dashboard fails or stalls', async () => {
-  summary = () => new Response('', { status: 500 });
-  assert.equal((await loadLive()).time, AT_1710);
-  summary = () => Response.json(dashboard(900));
-  assert.equal((await loadLive()).time, AT_1710);
+test('returns the newest there is when nothing is new', async () => {
+  assert.equal((await loadLive(AT_1710)).time, AT_1710);
+});
+
+test('fails only when both sources do', async () => {
+  summary = () => new Response('', { status: 429 });
+  down = true;
+  await assert.rejects(loadLive(), /NEMWeb returned 404/);
 });
 
 test('claims only the oldest interval while regions disagree', () => {
@@ -57,7 +57,7 @@ test('claims only the oldest interval while regions disagree', () => {
 
 test('polls quickly only while a price is due', () => {
   assert.equal(nextPoll(AT_1710, AT_1710 - 4 * MINUTE), 4 * MINUTE + 15_000);
-  assert.equal(nextPoll(AT_1710, AT_1710 + 20_000), 2000);
+  assert.equal(nextPoll(AT_1710, AT_1710 + 20_000), 3000);
   assert.equal(nextPoll(AT_1710, AT_1710 + 5 * MINUTE), 10_000);
   assert.equal(nextPoll(AT_1710, AT_1710 + HOUR), 30_000);
 });

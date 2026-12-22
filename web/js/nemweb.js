@@ -4,8 +4,13 @@ import { PROXY } from '../config.js';
 const MAX_PARALLEL = 12;
 const RETRIES = 3;
 
+const THROTTLE_PAUSE = 5000;
+
 let active = 0;
+let pausedUntil = 0;
 const waiting = [];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function withSlot(task) {
   if (active >= MAX_PARALLEL) await new Promise((resolve) => waiting.push(resolve));
@@ -22,19 +27,20 @@ async function withSlot(task) {
 async function request(path) {
   for (let attempt = 1; ; attempt++) {
     let failure;
+    const pause = pausedUntil - Date.now();
+    if (pause > 0) await sleep(pause);
     try {
       const response = await fetch(`${PROXY}/Reports/CURRENT/${path}`);
       if (response.ok) return response;
       failure = new Error(`NEMWeb returned ${response.status} for ${path}`);
-      // 403 is how nemweb throttles bursts, so it is worth retrying
-      if (response.status < 500 && response.status !== 403 && response.status !== 429) {
-        failure.permanent = true;
-      }
+      // 403 is how nemweb throttles bursts: hold every request back, then try again
+      if (response.status === 403 || response.status === 429) pausedUntil = Date.now() + THROTTLE_PAUSE;
+      else if (response.status < 500) failure.permanent = true;
     } catch (error) {
       failure = error;
     }
     if (failure.permanent || attempt === RETRIES) throw failure;
-    await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** attempt));
+    await sleep(400 * 2 ** attempt);
   }
 }
 

@@ -3,9 +3,9 @@ import { expect, test } from '@playwright/test';
 
 import { NOW, dashboard, respond } from './fake-proxy.mjs';
 
-const PROXY = /\/(Reports|dashboard)\//;
-const DASHBOARD = 'https://dashboards.public.aemo.com.au/**';
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'x-api-key' };
+const PROXY = '**/Reports/**';
+const DASHBOARD = '**/live';
+const CORS = { 'Access-Control-Allow-Origin': '*' };
 
 let requests;
 let summary;
@@ -106,7 +106,7 @@ test('a new price appears within seconds of being published', async ({ page }) =
   await untilDue(page);
   await expect(tile(page, 'NSW')).toContainText('$97.00');
   summary = dashboard(1035, { NSW1: 1234.5, QLD1: 1, SA1: 2, TAS1: 3, VIC1: 4 });
-  await expect(tile(page, 'NSW')).toContainText('$1,234.50');
+  await expect(tile(page, 'NSW')).toContainText('$1,234.50', { timeout: 10_000 });
   await expect(page.locator('.key-card')).toContainText('17:15');
 });
 
@@ -115,11 +115,11 @@ test('live prices show on the region tabs and extend the price chart', async ({ 
   await expect(page.locator('#tabs button', { hasText: 'SA' })).toContainText('-$7.01');
   summary = dashboard(1035);
   await untilDue(page);
-  await expect(page.locator('.updated')).toHaveText('Actual prices to 22/12/2026 17:15');
+  await expect(page.locator('.updated')).toHaveText('Actual prices to 22/12/2026 17:15', { timeout: 10_000 });
 });
 
 test('falls back to NEMWeb when the dashboard refuses', async ({ page }) => {
-  await page.route(DASHBOARD, (route) => route.fulfill({ status: 401, headers: CORS }));
+  await page.route(DASHBOARD, (route) => route.fulfill({ status: 429, headers: CORS }));
   await page.goto('/');
   await expect(tile(page, 'SA')).toContainText('-$7.01');
   await expect(page.locator('#status')).toBeHidden();

@@ -45,13 +45,15 @@ test('filters listings itself when the proxy ignores the query', async (t) => {
 });
 
 test('retries a throttled request but not a missing one', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const statuses = [403, 200];
   const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [] }, { status: statuses.shift() }));
   const listing = listFiles('X');
-  while (mock.mock.callCount() < 2) {
+  let finished = false;
+  listing.finally(() => (finished = true));
+  while (!finished) {
     await new Promise((resolve) => setImmediate(resolve));
-    t.mock.timers.tick(5000);
+    t.mock.timers.tick(1000);
   }
   assert.deepEqual(await listing, []);
 

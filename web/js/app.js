@@ -209,6 +209,7 @@ async function renderDemand(isCurrent) {
   }</p>`;
 }
 
+const noForecast = Object.fromEntries(REGIONS.map((id) => [id, []]));
 const REGION_COLORS = { QLD1: 'var(--blue)', NSW1: 'var(--orange)', VIC1: 'var(--aqua)', SA1: 'var(--yellow)', TAS1: 'var(--magenta)' };
 
 async function renderPrices(isCurrent) {
@@ -223,8 +224,9 @@ async function renderPrices(isCurrent) {
     loadPriceHistory(day, (count, total) => {
       if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
     }),
-    today ? loadHourAhead() : null,
-    today ? loadPredispatch() : null,
+    // Forecasts are extra: show the actual prices even if these can't be had
+    today ? loadHourAhead().catch(() => noForecast) : null,
+    today ? loadPredispatch().catch(() => noForecast) : null,
   ]);
   if (!isCurrent()) return;
   // The live price arrives minutes before the trading report
@@ -348,7 +350,7 @@ async function pollLive() {
   clearTimeout(liveTimer);
   let delay = 5000;
   try {
-    const latest = await loadLive();
+    const latest = await loadLive(live?.time);
     showProblem('live', null);
     if (latest.time > (live?.time ?? 0)) {
       live = latest;

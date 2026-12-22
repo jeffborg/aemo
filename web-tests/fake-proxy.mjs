@@ -147,7 +147,7 @@ export function dashboard(minutes = 1030, prices = PRICE) {
 /** Answer a proxy URL as { status, type, body }. */
 export function respond(url) {
   const { pathname, searchParams } = new URL(url);
-  if (pathname === '/dashboard/config') return { status: 200, type: 'application/json', body: '{"xApiKey":"test-key"}' };
+  if (pathname === '/live') return { status: 200, type: 'application/json', body: JSON.stringify(dashboard()) };
   const path = pathname.replace('/Reports/CURRENT/', '');
   const slash = path.lastIndexOf('/');
   const folder = FOLDERS[path.slice(0, slash)];

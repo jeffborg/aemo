@@ -8,11 +8,11 @@ Live site: https://jeffborg.github.io/aemo/
 
 `web/` is a static site with no build step. The browser fetches reports from [AEMO NEMWeb](https://nemweb.com.au/Reports/CURRENT/) through [nemweb-proxy](https://github.com/jeffborg/nemweb-proxy), then unzips and parses them itself. GitHub Actions only runs when the code changes.
 
-The current 5 minute price takes a faster route (`web/js/live.js`): the browser calls AEMO's public dashboard API directly, every 2 seconds from the moment a new price is due until it arrives. NEMWeb is the fallback. Everything else refreshes every 2 minutes.
+The current 5 minute price takes a faster route (`web/js/live.js`): from the moment a new price is due, the browser asks both AEMO's dashboard (the proxy's `/live`) and NEMWeb every 3 seconds, and shows whichever answers first. Everything else refreshes every 2 minutes.
 
 | View | NEMWeb reports |
 |------|----------------|
-| Live price and map | Dashboard API, or `DispatchIS_Reports` |
+| Live price and map | Dashboard API and `DispatchIS_Reports` |
 | Home | `P5_Reports`, `Operational_Demand/FORECAST_HH` |
 | Demand | `Operational_Demand/ACTUAL_HH`, `Operational_Demand/FORECAST_HH` |
 | Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
