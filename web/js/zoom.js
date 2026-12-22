@@ -1,7 +1,8 @@
-// Zooming and panning a chart's time axis.
+// Zooming and panning a chart's time axis, and the map.
 import { HOUR } from './time.js';
 
 const MIN_SPAN = HOUR;
+const MAX_SCALE = 4;
 
 /** Shift and shrink a range to fit the limits. Null means showing everything. */
 export function fitRange([from, to], [start, end]) {
@@ -99,4 +100,75 @@ export function attachGestures(root, getChart) {
   );
 
   return { active: () => pointers.size > 0 };
+}
+
+export const WHOLE_MAP = { scale: 1, x: 0, y: 0 };
+
+/**
+ * Zoom a map so the point that was under `from` ends up under `to`, without leaving
+ * a gap at the edges. Offsets and points are fractions of the map's size.
+ */
+export function zoomMap({ scale, x, y }, factor, from = [0.5, 0.5], to = from) {
+  const next = Math.min(Math.max(scale * factor, 1), MAX_SCALE);
+  const offset = (old, a, b) => Math.min(Math.max(b - ((a - old) / scale) * next, 1 - next), 0);
+  return { scale: next, x: offset(x, from[0], to[0]), y: offset(y, from[1], to[1]) };
+}
+
+/**
+ * Pinch, Ctrl + wheel or the buttons zoom `stage` inside `root`, and dragging pans it
+ * once zoomed. Until then one finger scrolls the page as usual.
+ */
+export function attachMapZoom(root, stage, zoomIn, zoomOut) {
+  const pointers = new Map(); // id -> [x, y] as fractions of the map
+  let view = WHOLE_MAP;
+  let origin = null; // where the current gesture began
+
+  const place = ({ clientX, clientY }) => {
+    const box = root.getBoundingClientRect();
+    return [(clientX - box.left) / box.width, (clientY - box.top) / box.height];
+  };
+  const gesture = () => {
+    const points = [...pointers.values()];
+    const centre = [mean(points.map((p) => p[0])), mean(points.map((p) => p[1]))];
+    const [a, b = a] = points;
+    const { width, height } = root.getBoundingClientRect();
+    return { view, centre, apart: Math.max(Math.hypot((a[0] - b[0]) * width, (a[1] - b[1]) * height), 20) };
+  };
+  const show = (next) => {
+    view = next;
+    stage.style.transform = view.scale > 1 ? `translate(${view.x * 100}%, ${view.y * 100}%) scale(${view.scale})` : '';
+    root.classList.toggle('zoomed', view.scale > 1);
+    zoomIn.disabled = view.scale >= MAX_SCALE;
+    zoomOut.disabled = view.scale <= 1;
+  };
+
+  root.addEventListener('pointerdown', (event) => {
+    if (event.button || event.target.closest('button')) return;
+    pointers.set(event.pointerId, place(event));
+    root.setPointerCapture(event.pointerId);
+    origin = gesture();
+  });
+  root.addEventListener('pointermove', (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, place(event));
+    const { centre, apart } = gesture();
+    show(zoomMap(origin.view, apart / origin.apart, origin.centre, centre));
+  });
+  const finish = (event) => {
+    if (pointers.delete(event.pointerId) && pointers.size) origin = gesture();
+  };
+  root.addEventListener('pointerup', finish);
+  root.addEventListener('pointercancel', finish);
+  root.addEventListener(
+    'wheel',
+    (event) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      show(zoomMap(view, Math.exp(-event.deltaY / 200), place(event)));
+    },
+    { passive: false },
+  );
+  zoomIn.addEventListener('click', () => show(zoomMap(view, 2)));
+  zoomOut.addEventListener('click', () => show(zoomMap(view, 0.5)));
+  show(view);
 }

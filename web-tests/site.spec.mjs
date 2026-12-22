@@ -221,6 +221,71 @@ test('fingers pinch to zoom, drag to pan and hold to read', async ({ page, brows
   expect(panned[0] > pinched[0]).toBe(true);
 });
 
+const stageWidth = async (page) => (await page.locator('.stage').boundingBox()).width;
+
+test('map buttons zoom the map only, and a new price keeps the zoom', async ({ page }) => {
+  await page.goto('/');
+  await expect(tile(page, 'NSW')).toBeVisible();
+  const whole = await stageWidth(page);
+  const outlook = await page.locator('.outlook').boundingBox();
+  await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  expect(await stageWidth(page)).toBeCloseTo(whole * 2, 0);
+  const after = await page.locator('.outlook').boundingBox();
+  expect([after.x, after.width]).toEqual([outlook.x, outlook.width]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  summary = dashboard(1035);
+  await untilDue(page);
+  await expect(page.locator('.key-card')).toContainText('17:15', { timeout: 10_000 });
+  expect(await stageWidth(page)).toBeCloseTo(whole * 2, 0);
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  expect(await stageWidth(page)).toBeCloseTo(whole, 0);
+});
+
+test('pinching the home tab zooms the map, never the page', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium' || !test.info().project.use.hasTouch, 'needs scripted touches');
+  await page.goto('/');
+  await expect(page.locator('.tiles').first()).toBeVisible();
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, ...points) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const pinch = async (y) => {
+    await touch('touchStart', [180, y], [220, y]);
+    for (const d of [30, 50, 70, 90]) await touch('touchMove', [200 - d, y], [200 + d, y]);
+    await touch('touchEnd');
+  };
+  const pageScale = () => page.evaluate(() => visualViewport.scale);
+  const whole = await stageWidth(page);
+
+  await pinch(25); // the header
+  expect(await pageScale()).toBe(1);
+  expect(await stageWidth(page)).toBeCloseTo(whole, 0);
+
+  await pinch(300);
+  expect(await pageScale()).toBe(1);
+  expect(await stageWidth(page)).toBeGreaterThan(whole * 2);
+
+  const before = await page.locator('.stage').boundingBox();
+  await touch('touchStart', [200, 300]);
+  for (const d of [20, 40, 60]) await touch('touchMove', [200 + d, 300 + d]);
+  await touch('touchEnd');
+  const panned = await page.locator('.stage').boundingBox();
+  expect(panned.x - before.x).toBeCloseTo(60, 0);
+  expect(panned.y - before.y).toBeCloseTo(60, 0);
+});
+
+test('one finger scrolls the page past an unzoomed map', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium' || !test.info().project.use.hasTouch, 'needs scripted touches');
+  await page.goto('/');
+  await expect(page.locator('.tiles').first()).toBeVisible();
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => client.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', { x: 200, y: 500 });
+  for (const y of [450, 400, 350, 300]) await touch('touchMove', { x: 200, y });
+  await touch('touchEnd');
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
+});
+
 test('can be installed as an app', async ({ page, browserName }) => {
   await page.goto('/');
   const manifest = await (await page.request.get('/manifest.webmanifest')).json();
