@@ -163,9 +163,9 @@ const axis = (page) => page.locator('.plot svg').evaluate((svg) => [...svg.query
 test('zoom buttons narrow the chart, and the zoom survives a region change', async ({ page }) => {
   await page.goto('/#demand');
   const whole = await axis(page);
-  await page.getByRole('button', { name: 'Zoom in' }).click();
-  await page.getByRole('button', { name: 'Zoom in' }).click();
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
   const zoomed = await axis(page);
+  await expect(page.locator('.now')).toBeAttached(); // the current time stays in view
   expect(zoomed).not.toEqual(whole);
   await page.locator('#tabs').getByRole('button', { name: 'SA' }).click();
   await expect(page.locator('.chart-title')).toHaveText(/^SA/);

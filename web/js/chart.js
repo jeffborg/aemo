@@ -264,8 +264,8 @@ export function drawChart(root, options) {
     buttons.append(node);
   };
   const zoomed = Boolean(options.zoom);
-  // From the full view, home in on the present if it's there
-  const centre = !zoomed && now > start && now < end ? now : (start + end) / 2;
+  // Home in on the present whenever it's in view
+  const centre = now > start && now < end ? now : (start + end) / 2;
   button('−', 'Zoom out', !zoomed, () => zoomTo(zoomRange([start, end], limits, 2)));
   button('+', 'Zoom in', end - start <= HOUR, () => zoomTo(zoomRange([start, end], limits, 0.5, centre)));
   if (zoomed) button('Reset', 'Reset zoom', false, () => zoomTo(null));
