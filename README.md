@@ -21,8 +21,14 @@ All times are NEM time (AEST, no daylight saving).
 
 ```bash
 python3 -m http.server 8000 -d web   # then open http://localhost:8000
-npm test
+
+npm install
+npm test                                                  # parsing and data loading
+npx playwright install chromium && npm run test:browser   # the site in a browser
+PYTHONPATH=src python3 -m unittest discover -s tests      # Python tools
 ```
+
+The browser tests also cover an iPhone profile, which needs `npx playwright install --with-deps webkit`. No test touches the network: `web-tests/fake-proxy.mjs` stands in for the proxy. GitHub Actions runs everything on each pull request, and publishes only if it all passes.
 
 The proxy address is in `web/config.js`. Add `?proxy=http://localhost:8787` to the page address to use a local one.
 

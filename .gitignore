@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 site/
 
+node_modules/
+playwright-report/
+test-results/

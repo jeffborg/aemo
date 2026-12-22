@@ -1,1 +1,11 @@
-{ "private": true, "type": "module", "scripts": { "test": "node --test web-tests/*.test.mjs" } }
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test web-tests/*.test.mjs",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}

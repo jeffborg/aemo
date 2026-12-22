@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deflateRawSync } from 'node:zlib';
 
 import { listFiles, parseReport, unzipStream } from '../web/js/nemweb.js';
+import { zip } from './fake-proxy.mjs';
 
 const CSV = `C,NEMP.WORLD,DISPATCHIS
 I,DISPATCH,PRICE,5,SETTLEMENTDATE,REGIONID,RRP
@@ -12,17 +12,6 @@ I,DISPATCH,CONSTRAINT,5,SETTLEMENTDATE,CONSTRAINTID
 D,DISPATCH,CONSTRAINT,5,"2026/12/22 17:00:00",X
 C,"END OF REPORT",7
 `;
-
-function zip(text) {
-  const data = deflateRawSync(Buffer.from(text));
-  const name = Buffer.from('REPORT.CSV');
-  const header = Buffer.alloc(30);
-  header.writeUInt32LE(0x04034b50, 0);
-  header.writeUInt16LE(8, 8);
-  header.writeUInt32LE(data.length, 18);
-  header.writeUInt16LE(name.length, 26);
-  return Buffer.concat([header, name, data, Buffer.from('PK\x01\x02 central directory')]);
-}
 
 function chunked(buffer, size) {
   return new ReadableStream({
@@ -53,4 +42,20 @@ test('filters listings itself when the proxy ignores the query', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [{ name: 'DUPLICATE', type: 'directory' }, ...items] }));
   assert.deepEqual(await listFiles('X', { match: ['_20261222'] }), ['A_202612220005.zip', 'A_202612220010.zip']);
   assert.deepEqual(await listFiles('X', { limit: 1 }), ['A_202612220010.zip']);
+});
+
+test('retries a throttled request but not a missing one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const statuses = [403, 200];
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [] }, { status: statuses.shift() }));
+  const listing = listFiles('X');
+  while (mock.mock.callCount() < 2) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(5000);
+  }
+  assert.deepEqual(await listing, []);
+
+  mock.mock.mockImplementation(async () => new Response('', { status: 404 }));
+  await assert.rejects(listFiles('X'), /404/);
+  assert.equal(mock.mock.callCount(), 3);
 });
