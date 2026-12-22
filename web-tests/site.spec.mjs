@@ -221,6 +221,22 @@ test('fingers pinch to zoom, drag to pan and hold to read', async ({ page, brows
   expect(panned[0] > pinched[0]).toBe(true);
 });
 
+test('can be installed as an app', async ({ page, browserName }) => {
+  await page.goto('/');
+  const manifest = await (await page.request.get('/manifest.webmanifest')).json();
+  expect(manifest.display).toBe('standalone');
+  const icons = [...manifest.icons, { src: 'apple-touch-icon.png', sizes: '180x180' }];
+  for (const { src, sizes } of icons) {
+    const png = await (await page.request.get(`/${src}`)).body();
+    expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes);
+  }
+  if (browserName !== 'chromium') return;
+  const client = await page.context().newCDPSession(page);
+  const { installabilityErrors } = await client.send('Page.getInstallabilityErrors');
+  // Test browsers run in private windows, which can never install
+  expect(installabilityErrors.map((e) => e.errorId).filter((id) => id !== 'in-incognito')).toEqual([]);
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
   for (const view of ['home', 'demand', 'supply', 'prices']) {
     await page.goto(`/#${view}`);
