@@ -1,9 +1,21 @@
 {
+  "id": "./",
   "name": "NEM Data",
   "short_name": "NEM Data",
+  "description": "Live prices, demand and generation in Australia's National Electricity Market.",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#e1e7e9",
   "theme_color": "#263f60",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Prices", "url": "./#prices" },
+    { "name": "Demand", "url": "./#demand" },
+    { "name": "Supply", "url": "./#supply" }
+  ]
 }
