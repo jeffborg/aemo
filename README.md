@@ -20,6 +20,14 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 
 All times are NEM time (AEST, no daylight saving).
 
+## Installing it as an app
+
+- **iPhone or iPad:** open the live site in Safari, then Share > Add to Home Screen.
+- **Android:** open it in Chrome, then menu > Add to Home screen > Install.
+- **Computer:** in Chrome or Edge, use the install icon in the address bar.
+
+It needs a connection: there is no offline mode, as old prices would be misleading.
+
 ## Zooming charts
 
 - **Phone:** pinch to zoom, then drag to move along. Touch and hold to read values.
