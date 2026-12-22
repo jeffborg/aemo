@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NEM Data</title>
+<meta name="description" content="Live prices, demand and generation in Australia's National Electricity Market, direct from AEMO NEMWeb.">
+<meta name="theme-color" content="#263f60">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-price" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M15.5 8.6C15 7.3 13.700 6.700 12 6.700c-2 0-3.500 1-3.500 2.600 0 3.600 7.200 1.700 7.200 5.300 0 1.700-1.600 2.700-3.700 2.700-1.900 0-3.400-.8-3.800-2.300M12 4.500v15" fill="none" stroke="var(--cut, #fff)" stroke-width="1.900"/></symbol>
+  <symbol id="i-demand" viewBox="0 0 24 24"><path d="M7 2h2.500v5h5V2H17v5h1.500v6.500L15 17.500V22H9v-4.500l-3.500-4V7H7z"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l3-8z"/></symbol>
+  <symbol id="i-renew" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.500"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4M4.200 4.200 7 7M17 17l2.800 2.800M19.800 4.200 17 7M7 17l-2.800 2.800" stroke="currentColor" stroke-width="2.200"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 21V4M5 11l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.600"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/></symbol>
+</svg>
+<header>
+  <h1>Market overview</h1>
+  <div id="tabs" role="group" aria-label="Region" hidden></div>
+</header>
+<p id="status" role="status" hidden></p>
+<main></main>
+<nav aria-label="Views">
+  <a href="#home"><svg class="icon"><use href="#i-home"/></svg>Home</a>
+  <a href="#demand"><svg class="icon"><use href="#i-demand"/></svg>Demand</a>
+  <a href="#supply"><svg class="icon"><use href="#i-bolt"/></svg>Supply</a>
+  <a href="#prices"><svg class="icon"><use href="#i-price"/></svg>Prices</a>
+</nav>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

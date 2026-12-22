@@ -1,4 +1,58 @@
-# AEMO forecast publisher
+# NEM Data
+
+A live view of Australia's National Electricity Market in the browser: dispatch map, demand against forecast, generation by fuel, and spot prices.
+
+Live site: https://jeffborg.github.io/aemo/
+
+## How it works
+
+`web/` is a static site with no build step. The browser fetches reports from [AEMO NEMWeb](https://nemweb.com.au/Reports/CURRENT/) through [nemweb-proxy](https://github.com/jeffborg/nemweb-proxy), then unzips and parses them itself. GitHub Actions only runs when the code changes.
+
+The current 5 minute price takes a faster route (`web/js/live.js`): from the moment a new price is due, the browser asks both AEMO's dashboard (the proxy's `/live`) and NEMWeb every 3 seconds, and shows whichever answers first. Everything else refreshes every 2 minutes.
+
+| View | NEMWeb reports |
+|------|----------------|
+| Live price and map | Dashboard API and `DispatchIS_Reports` |
+| Home | `P5_Reports`, `Operational_Demand/FORECAST_HH` |
+| Demand | `Operational_Demand/ACTUAL_HH`, `Operational_Demand/FORECAST_HH` |
+| Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
+| Prices | `TradingIS_Reports`, `P5_Reports`, `PredispatchIS_Reports` |
+
+All times are NEM time (AEST, no daylight saving).
+
+## Zooming charts
+
+- **Phone:** pinch to zoom, then drag to move along. Touch and hold to read values.
+- **Computer:** drag across the part you want, or pinch the trackpad (ctrl + scroll with a mouse). Drag to move along once zoomed.
+
+## Development
+
+```bash
+python3 -m http.server 8000 -d web   # then open http://localhost:8000
+
+npm install
+npm test                                                  # parsing and data loading
+npx playwright install chromium && npm run test:browser   # the site in a browser
+PYTHONPATH=src python3 -m unittest discover -s tests      # Python tools
+```
+
+The browser tests also cover an iPhone profile, which needs `npx playwright install --with-deps webkit`. No test touches the network: `web-tests/fake-proxy.mjs` stands in for the proxy. GitHub Actions runs everything on each pull request, and publishes only if it all passes.
+
+The proxy address is in `web/config.js`. Add `?proxy=http://localhost:8787` to the page address to use a local one.
+
+`web/units.json` maps each generating unit to its fuel and region. Refresh it from AEMO's registration list every so often to pick up new units:
+
+```bash
+python3 tools/build_units.py
+```
+
+## Previous version
+
+`src/aemo_forecast` is the earlier Python generator that rendered static charts on a schedule. It is no longer published. Its original documentation follows.
+
+---
+
+## AEMO forecast publisher
 
 This project pulls public AEMO NEMWeb forecast datasets, normalizes the latest regional forecast views, renders simple static charts, and publishes the result as a GitHub Pages site.
 
