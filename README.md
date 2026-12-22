@@ -1,4 +1,44 @@
-# AEMO forecast publisher
+# NEM Data
+
+A live view of Australia's National Electricity Market in the browser: dispatch map, demand against forecast, generation by fuel, and spot prices.
+
+Live site: https://jeffborg.github.io/aemo/
+
+## How it works
+
+`web/` is a static site with no build step. The browser fetches reports from [AEMO NEMWeb](https://nemweb.com.au/Reports/CURRENT/) through [nemweb-proxy](https://github.com/jeffborg/nemweb-proxy), then unzips and parses them itself. It checks for new data every 30 seconds, so GitHub Actions only runs when the code changes.
+
+| View | NEMWeb reports |
+|------|----------------|
+| Home | `DispatchIS_Reports`, `P5_Reports`, `Operational_Demand/FORECAST_HH` |
+| Demand | `Operational_Demand/ACTUAL_HH`, `Operational_Demand/FORECAST_HH` |
+| Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
+| Prices | `TradingIS_Reports`, `P5_Reports`, `PredispatchIS_Reports` |
+
+All times are NEM time (AEST, no daylight saving).
+
+## Development
+
+```bash
+python3 -m http.server 8000 -d web   # then open http://localhost:8000
+npm test
+```
+
+The proxy address is in `web/config.js`. Add `?proxy=http://localhost:8787` to the page address to use a local one.
+
+`web/units.json` maps each generating unit to its fuel and region. Refresh it from AEMO's registration list every so often to pick up new units:
+
+```bash
+python3 tools/build_units.py
+```
+
+## Previous version
+
+`src/aemo_forecast` is the earlier Python generator that rendered static charts on a schedule. It is no longer published. Its original documentation follows.
+
+---
+
+## AEMO forecast publisher
 
 This project pulls public AEMO NEMWeb forecast datasets, normalizes the latest regional forecast views, renders simple static charts, and publishes the result as a GitHub Pages site.
 

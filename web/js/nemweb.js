@@ -1,0 +1,157 @@
+// Fetching and parsing NEMWeb reports through nemweb-proxy.
+import { PROXY } from '../config.js';
+
+const MAX_PARALLEL = 12;
+const RETRIES = 3;
+
+let active = 0;
+const waiting = [];
+
+async function withSlot(task) {
+  if (active >= MAX_PARALLEL) await new Promise((resolve) => waiting.push(resolve));
+  else active++;
+  try {
+    return await task();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  }
+}
+
+async function request(path) {
+  for (let attempt = 1; ; attempt++) {
+    let failure;
+    try {
+      const response = await fetch(`${PROXY}/Reports/CURRENT/${path}`);
+      if (response.ok) return response;
+      failure = new Error(`NEMWeb returned ${response.status} for ${path}`);
+      // 403 is how nemweb throttles bursts, so it is worth retrying
+      if (response.status < 500 && response.status !== 403 && response.status !== 429) {
+        failure.permanent = true;
+      }
+    } catch (error) {
+      failure = error;
+    }
+    if (failure.permanent || attempt === RETRIES) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** attempt));
+  }
+}
+
+/** Zip names in a folder, oldest first. Filters here too, as older proxies ignore the query. */
+export async function listFiles(folder, { match = [], limit } = {}) {
+  const query = new URLSearchParams();
+  if (match.length) query.set('match', match.join(','));
+  if (limit) query.set('limit', limit);
+  const { items } = await withSlot(async () => (await request(`${folder}/?${query}`)).json());
+  const names = items
+    .filter((item) => item.type === 'zip')
+    .map((item) => item.name)
+    .filter((name) => !match.length || match.some((text) => name.includes(text)))
+    .sort();
+  return limit ? names.slice(-limit) : names;
+}
+
+/** Inflate the first entry of a zip as it arrives. */
+export function unzipStream(body) {
+  let header = new Uint8Array(0);
+  let remaining = -1; // compressed bytes left, or -1 until the local header is read
+  const entry = new TransformStream({
+    transform(chunk, controller) {
+      if (remaining < 0) {
+        const joined = new Uint8Array(header.length + chunk.length);
+        joined.set(header);
+        joined.set(chunk, header.length);
+        header = joined;
+        if (header.length < 30) return;
+        const view = new DataView(header.buffer);
+        if (view.getUint32(0, true) !== 0x04034b50) throw new Error('Not a zip file');
+        if (view.getUint16(8, true) !== 8) throw new Error('Unsupported zip compression');
+        const start = 30 + view.getUint16(26, true) + view.getUint16(28, true);
+        if (header.length < start) return;
+        remaining = view.getUint32(18, true);
+        if (!remaining) throw new Error('Unsupported zip: entry size missing');
+        chunk = header.subarray(start);
+      }
+      // Drop the central directory, which DecompressionStream rejects as junk
+      const data = chunk.subarray(0, remaining);
+      remaining -= data.length;
+      if (data.length) controller.enqueue(data);
+    },
+    flush() {
+      if (remaining) throw new Error('Truncated zip file');
+    },
+  });
+  return body.pipeThrough(entry).pipeThrough(new DecompressionStream('deflate-raw'));
+}
+
+/**
+ * Read the wanted tables ("DISPATCH.PRICE") from an AEMO CSV stream as arrays of
+ * row objects. Stops as soon as they have all gone past: the bulk of the dispatch
+ * and predispatch reports is constraint data that comes last.
+ */
+export async function parseReport(stream, wanted) {
+  const tables = Object.fromEntries(wanted.map((name) => [name, []]));
+  const seen = new Set();
+  let columns = null;
+  let current = null;
+  let done = false;
+
+  const readLine = (line) => {
+    const kind = line[0];
+    if (kind === 'D' && !current) return;
+    if (kind !== 'D' && kind !== 'I') return;
+    const cells = line.trimEnd().split(',');
+    if (kind === 'I') {
+      const name = `${cells[1]}.${cells[2]}`;
+      current = tables[name] ?? null;
+      columns = cells;
+      if (current) seen.add(name);
+      else if (seen.size === wanted.length) done = true;
+      return;
+    }
+    const row = {};
+    for (let i = 4; i < columns.length; i++) row[columns[i]] = cells[i]?.replaceAll('"', '');
+    current.push(row);
+  };
+
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  while (!done) {
+    const { value, done: ended } = await reader.read();
+    if (ended) {
+      if (rest) readLine(rest);
+      return tables;
+    }
+    const lines = (rest + value).split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      readLine(line);
+      if (done) break;
+    }
+  }
+  reader.cancel().catch(() => {});
+  return tables;
+}
+
+const reports = new Map();
+
+/** Fetch and parse one published file. Files never change, so results are kept. */
+export function readReport(folder, name, wanted) {
+  const key = `${folder}/${name}`;
+  if (!reports.has(key)) {
+    const report = withSlot(async () => {
+      const response = await request(key);
+      return parseReport(unzipStream(response.body), wanted);
+    });
+    report.catch(() => reports.delete(key));
+    reports.set(key, report);
+  }
+  return reports.get(key);
+}
+
+export async function readLatest(folder, wanted) {
+  const [name] = await listFiles(folder, { limit: 1 });
+  if (!name) throw new Error(`No files in ${folder}`);
+  return readReport(folder, name, wanted);
+}
