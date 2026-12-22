@@ -20,6 +20,11 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 
 All times are NEM time (AEST, no daylight saving).
 
+## Zooming charts
+
+- **Phone:** pinch to zoom, then drag to move along. Touch and hold to read values.
+- **Computer:** drag across the part you want, or pinch the trackpad (ctrl + scroll with a mouse). Drag to move along once zoomed.
+
 ## Development
 
 ```bash

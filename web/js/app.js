@@ -11,7 +11,7 @@ import {
   loadSupply,
   regionName,
 } from './data.js';
-import { drawChart } from './chart.js';
+import { drawChart, isGesturing } from './chart.js';
 import { loadLive, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
@@ -27,7 +27,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', day: null, shown: new Set(), clipSpikes: false };
+const state = { view: 'home', region: 'NEM', day: null, shown: new Set(), clipSpikes: false, zoom: null };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -153,6 +153,7 @@ function chartPage(title, controls = '') {
     date?.addEventListener('change', () => {
       const day = date.value ? Date.parse(date.value) : null;
       state.day = day === startOfDay(nemNow()) ? null : day;
+      state.zoom = null;
       render();
     });
   }
@@ -170,6 +171,8 @@ const when = (time) => (time > startOfDay(nemNow()) + DAY ? `${formatTime(time)}
 
 const updated = (text) => ($('.updated').textContent = text);
 const scope = () => (state.region === 'NEM' ? 'NEM' : regionName(state.region));
+
+const onZoom = (zoom) => (state.zoom = zoom);
 
 function toggle(id) {
   if (!state.shown.delete(id)) state.shown.add(id);
@@ -194,6 +197,8 @@ async function renderDemand(isCurrent) {
     start: day,
     end: day + DAY,
     now: nemNow(),
+    zoom: state.zoom,
+    onZoom,
     format: mw,
     band: off('ahead') ? null : { name: 'DA 80% confidence interval', short: '80% range', color: 'var(--band)', points: ahead.map(([t, , low, high]) => [t, low, high]) },
     series: [
@@ -271,6 +276,8 @@ async function renderPrices(isCurrent) {
     start: day,
     end,
     now: nemNow(),
+    zoom: state.zoom,
+    onZoom,
     format: axisDollars,
     clip: state.clipSpikes ? CLIP : undefined,
     series,
@@ -307,6 +314,8 @@ async function renderSupply(isCurrent) {
     start: day,
     end: day + DAY,
     now: nemNow(),
+    zoom: state.zoom,
+    onZoom,
     format: mw,
     series: FUELS.map(([fuel, name]) => ({
       id: `-${fuel}`,
@@ -394,6 +403,7 @@ function navigate() {
   const next = VIEWS[view] ? view : 'home';
   if (next !== state.view || !main.childElementCount) {
     state.day = null;
+    state.zoom = null;
     state.shown.clear();
     problems.view = null;
     delete main.dataset.key;
@@ -410,7 +420,7 @@ $('#tabs').addEventListener('click', (event) => {
 });
 
 // Don't redraw underneath someone reading a tooltip or table
-const busy = () => $('.tip:not([hidden])') || $('.data-table[open]');
+const busy = () => $('.tip:not([hidden])') || $('.data-table[open]') || isGesturing($('.chart'));
 const refresh = () => {
   if (!document.hidden && !busy()) render();
 };

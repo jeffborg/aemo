@@ -141,6 +141,86 @@ test('keeps the last price and says so when everything fails, then recovers', as
   await expect(page.locator('#status')).toBeHidden();
 });
 
+test('switching every line off keeps the legend, so they can come back', async ({ page }) => {
+  for (const view of ['demand', 'supply', 'prices']) {
+    await page.goto(`/#${view}`);
+    await expect(page.locator('.plot')).toBeVisible();
+    const on = page.locator('.key[aria-pressed=true]');
+    while (await on.count()) {
+      const left = await on.count();
+      await on.first().click();
+      await expect(on).toHaveCount(left - 1);
+    }
+    await expect(page.locator('.plot .line, .plot .layer')).toHaveCount(0);
+    await expect(page.locator('.hint')).toBeVisible();
+    await page.locator('button.key').last().click();
+    await expect(page.locator('.plot .line, .plot .layer')).toHaveCount(1);
+  }
+});
+
+const axis = (page) => page.locator('.plot svg').evaluate((svg) => [...svg.querySelectorAll('text')].map((t) => t.textContent).filter((t) => /^\d\d:\d\d$/.test(t)));
+
+test('zoom buttons narrow the chart, and the zoom survives a region change', async ({ page }) => {
+  await page.goto('/#demand');
+  const whole = await axis(page);
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  const zoomed = await axis(page);
+  expect(zoomed).not.toEqual(whole);
+  await page.locator('#tabs').getByRole('button', { name: 'SA' }).click();
+  await expect(page.locator('.chart-title')).toHaveText(/^SA/);
+  await expect(page.locator('.plot')).toBeVisible();
+  expect(await axis(page)).toEqual(zoomed);
+  await page.getByRole('button', { name: 'Reset zoom' }).click();
+  expect(await axis(page)).toEqual(whole);
+});
+
+test('dragging with a mouse zooms to the selection', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse only');
+  await page.goto('/#demand');
+  const box = await page.locator('.plot svg').boundingBox();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + 100, { steps: 5 });
+  await expect(page.locator('.selection')).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  expect((await axis(page)).every((t) => t > '03:00' && t < '12:00')).toBe(true);
+});
+
+test('fingers pinch to zoom, drag to pan and hold to read', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium' || !test.info().project.use.hasTouch, 'needs scripted touches');
+  await page.goto('/#demand');
+  await page.locator('.plot svg').scrollIntoViewIfNeeded();
+  const box = await page.locator('.plot svg').boundingBox();
+  const client = await page.context().newCDPSession(page);
+  const y = box.y + 150;
+  const touch = (type, ...xs) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x: box.x + x, y, id })) });
+
+  await touch('touchStart', 150);
+  await expect(page.locator('.tip')).toBeVisible();
+  const first = await page.locator('.tip strong').textContent();
+  await touch('touchMove', 250);
+  await expect(page.locator('.tip strong')).not.toHaveText(first);
+  await touch('touchEnd');
+  await expect(page.locator('.tip')).toBeHidden();
+
+  const whole = await axis(page);
+  await touch('touchStart', 180, 220);
+  for (const d of [30, 50, 70, 90]) await touch('touchMove', 200 - d, 200 + d);
+  await touch('touchEnd');
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  const pinched = await axis(page);
+  expect(pinched).not.toEqual(whole);
+
+  await touch('touchStart', 300);
+  for (const x of [250, 200, 150]) await touch('touchMove', x);
+  await touch('touchEnd');
+  const panned = await axis(page);
+  expect(panned[0] > pinched[0]).toBe(true);
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
   for (const view of ['home', 'demand', 'supply', 'prices']) {
     await page.goto(`/#${view}`);

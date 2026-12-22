@@ -139,7 +139,7 @@ nav a[aria-current] { color: #fff; }
 .updated { text-align: center; color: var(--muted); font-size: .85rem; min-height: 1.4em; }
 .chart { min-height: 300px; padding: 4px 8px; }
 .plot { position: relative; }
-.plot svg { display: block; width: 100%; touch-action: pan-y; }
+.plot svg { display: block; width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .plot text { font-size: 11px; fill: var(--muted); }
 .grid { stroke: var(--rule); }
 .axis { stroke: var(--muted); }
@@ -157,6 +157,14 @@ nav a[aria-current] { color: #fff; }
 .tip i, .key i, th i { display: inline-block; flex: none; width: 14px; height: 4px; border-radius: 2px; }
 .key i.block, th i { width: 12px; height: 12px; }
 th i { margin-right: 8px; vertical-align: -1px; }
+.hint { font-size: 14px !important; }
+.selection { fill: var(--blue); opacity: .25; }
+.zoom { display: flex; justify-content: flex-end; gap: 6px; padding: 4px 8px; }
+.zoom button {
+  min-width: 44px; min-height: 36px; padding: 0 12px;
+  background: var(--card); color: inherit; border: 1px solid var(--rule); border-radius: 5px; font: inherit; cursor: pointer;
+}
+.zoom button:disabled { opacity: .45; cursor: default; }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; padding: 4px 0; }
 .key {
   display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 8px;
