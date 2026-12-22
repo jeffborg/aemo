@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { HOUR } from '../web/js/time.js';
-import { fitRange, zoomRange } from '../web/js/zoom.js';
+import { WHOLE_MAP, fitRange, zoomMap, zoomRange } from '../web/js/zoom.js';
 
 const DAY = [0, 24 * HOUR];
 
@@ -23,4 +23,16 @@ test('zoom stops at one hour', () => {
 test('a range is kept inside the day', () => {
   assert.deepEqual(fitRange([-3 * HOUR, 3 * HOUR], DAY), [0, 6 * HOUR]);
   assert.deepEqual(fitRange([20 * HOUR, 26 * HOUR], DAY), [18 * HOUR, 24 * HOUR]);
+});
+
+test('the map zooms around a point, and never leaves a gap at the edges', () => {
+  assert.deepEqual(zoomMap(WHOLE_MAP, 2), { scale: 2, x: -0.5, y: -0.5 });
+  assert.deepEqual(zoomMap(WHOLE_MAP, 2, [0, 1]), { scale: 2, x: 0, y: -1 });
+  assert.deepEqual(zoomMap({ scale: 2, x: -0.5, y: -0.5 }, 1, [0, 0], [1, -1]), { scale: 2, x: 0, y: -1 });
+});
+
+test('map zoom stays between the whole map and four times', () => {
+  assert.equal(zoomMap(WHOLE_MAP, 10).scale, 4);
+  const { scale, x, y } = zoomMap({ scale: 2, x: -0.7, y: -0.2 }, 0.1);
+  assert.deepEqual([scale, x + 0, y + 0], [1, 0, 0]);
 });

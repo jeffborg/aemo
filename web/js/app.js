@@ -15,6 +15,7 @@ import { drawChart, isGesturing } from './chart.js';
 import { loadLive, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
+import { attachMapZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
@@ -97,10 +98,18 @@ const tiles = (content) =>
 async function renderHome(isCurrent) {
   if (!$('.map')) {
     main.innerHTML = `<div class="map">
-        <svg viewBox="${MAP_VIEWBOX}" aria-hidden="true">${Object.values(STATE_PATHS).map((d) => `<path d="${d}"/>`).join('')}</svg>
-        <div class="overlay"></div>
+        <div class="stage">
+          <svg viewBox="${MAP_VIEWBOX}" aria-hidden="true">${Object.values(STATE_PATHS).map((d) => `<path d="${d}"/>`).join('')}</svg>
+          <div class="overlay"></div>
+        </div>
+        <div class="zoom">
+          <button type="button" aria-label="Zoom out">−</button>
+          <button type="button" aria-label="Zoom in">+</button>
+        </div>
       </div>
       <div class="outlook"></div>`;
+    const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
+    attachMapZoom($('.map'), $('.stage'), zoomIn, zoomOut);
     drawMap();
   }
   const [ahead, peak] = await Promise.allSettled([loadHourAhead(), loadPeakDemand()]);
