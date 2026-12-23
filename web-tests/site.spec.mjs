@@ -533,6 +533,15 @@ test('week-ahead reserve shows one region, and the lowest point of each', async 
   await expect(page.locator('.map')).toBeVisible();
 });
 
+test('icons stay small, whatever they are called', async ({ page }) => {
+  for (const view of ['home', 'demand', 'supply']) {
+    await page.goto(`/#${view}`);
+    await expect(page.locator(view === 'home' ? '.tiles' : '.plot').first()).toBeVisible();
+    const heights = await page.locator('.icon:visible').evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().height));
+    expect(Math.max(...heights)).toBeLessThan(40);
+  }
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
   for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve']) {
     await page.goto(`/#${view}`);
