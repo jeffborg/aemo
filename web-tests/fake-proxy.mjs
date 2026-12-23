@@ -146,6 +146,49 @@ const FOLDERS = {
   },
 };
 
+// 35 notices, a minute apart up to 17:05. The newest is number 147035.
+const NOTICES = Array.from({ length: 35 }, (_, i) => {
+  const id = 147001 + i;
+  const [date, time] = new Date(TODAY + (991 + i) * MINUTE).toISOString().slice(0, 19).split('T');
+  const day = date.split('-').reverse().join('/');
+  const rule = '-'.repeat(67);
+  const heading = i === 34 ? 'Direction - SA region <b>22/12/2026</b>' : `[EventId:${id}_review] Prices for interval ${i} are subject to review`;
+  const text = `${rule}
+                           MARKET NOTICE
+${rule}
+
+From :              AEMO
+To   :              NEMITWEB1
+Creation Date :     ${day}     ${time}
+
+${rule}
+
+Notice ID               :         ${id}
+Notice Type ID          :         ${i === 34 ? 'MARKET INTERVENTION' : 'PRICES SUBJECT TO REVIEW'}
+Notice Type Description :         Made up for tests
+Issue Date              :         ${day}
+External Reference      :         ${heading}
+
+${rule}
+
+Reason :
+
+AEMO ELECTRICITY MARKET NOTICE
+
+Text of notice ${id} with <i>odd</i> characters & all.
+
+
+Manager NEM Real Time Operations
+
+${rule}
+END OF REPORT
+${rule}
+`;
+  return { name: `NEMITWEB1_MKTNOTICE_20261222.R${id}`, text: text.replaceAll('\n', '\r\n') };
+});
+// AEMO touches old files again, which puts them first in the listing
+const NOTICE_LISTING = [NOTICES[2], ...NOTICES.toReversed().filter((notice) => notice !== NOTICES[2])];
+
 const fileName = (folder, t) => `${folder.prefix}${stamp(t)}_0000000555000000.zip`;
 
 /** AEMO dashboard summary for an interval, given as minutes past midnight. */
@@ -182,6 +225,11 @@ export function respond(url) {
   const slash = path.lastIndexOf('/');
   const folder = FOLDERS[path.slice(0, slash)];
   const name = path.slice(slash + 1);
+  if (path.startsWith('Market_Notice/')) {
+    if (!name) return { status: 200, type: 'application/json', body: JSON.stringify({ items: NOTICE_LISTING.map((notice) => ({ name: notice.name, type: 'file' })) }) };
+    const notice = NOTICES.find((each) => each.name === name);
+    return { status: notice ? 200 : 404, type: 'text/plain', body: notice?.text ?? '' };
+  }
   if (!folder) return { status: 404, type: 'text/plain', body: '' };
   const times = folder.times().filter((t) => t <= NEM_NOW + HALF);
   if (name) {

@@ -44,14 +44,14 @@ async function request(path) {
   }
 }
 
-/** Zip names in a folder, oldest first. Filters here too, as older proxies ignore the query. */
-export async function listFiles(folder, { match = [], limit } = {}) {
+/** File names in a folder, oldest first. Reports are zips, notices plain files. Filters here too, as older proxies ignore the query. */
+export async function listFiles(folder, { match = [], limit, type = 'zip' } = {}) {
   const query = new URLSearchParams();
   if (match.length) query.set('match', match.join(','));
   if (limit) query.set('limit', limit);
   const { items } = await withSlot(async () => (await request(`${folder}/?${query}`)).json());
   const names = items
-    .filter((item) => item.type === 'zip')
+    .filter((item) => item.type === type)
     .map((item) => item.name)
     .filter((name) => !match.length || match.some((text) => name.includes(text)))
     .sort();
@@ -150,22 +150,31 @@ export async function parseReport(stream, wanted) {
 
 const reports = new Map();
 
+function keep(key, load) {
+  if (!reports.has(key)) {
+    const report = withSlot(load);
+    report.catch(() => reports.delete(key));
+    reports.set(key, report);
+  }
+  return reports.get(key);
+}
+
 /**
  * Fetch and parse one published file. Files never change, so results are kept, after
  * boiling them down with `reduce` if given.
  */
 export function readReport(folder, name, wanted, reduce = (tables) => tables) {
   const path = `${folder}/${name}`;
-  const key = `${path} ${wanted}`;
-  if (!reports.has(key)) {
-    const report = withSlot(async () => {
-      const response = await request(path);
-      return reduce(await parseReport(unzipStream(response.body), wanted));
-    });
-    report.catch(() => reports.delete(key));
-    reports.set(key, report);
-  }
-  return reports.get(key);
+  return keep(`${path} ${wanted}`, async () => {
+    const response = await request(path);
+    return reduce(await parseReport(unzipStream(response.body), wanted));
+  });
+}
+
+/** Fetch one plain text file, keeping what `parse` makes of it. */
+export function readText(folder, name, parse) {
+  const path = `${folder}/${name}`;
+  return keep(path, async () => parse(await (await request(path)).text()));
 }
 
 export async function readLatest(folder, wanted) {
