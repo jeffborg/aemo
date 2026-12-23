@@ -41,10 +41,23 @@ export function zip(text) {
 
 // folder: { prefix, step, first/last file times, csv(time) }
 const HALF = 30 * MINUTE;
+// 10,000 MW of capacity and 500 MW of imports, against demand of 7,000 MW. SA dips to LOR1 for one interval.
+const reserveTable = (name, from, to) =>
+  table(
+    `${name}.REGIONSOLUTION`,
+    'INTERVAL_DATETIME,REGIONID,DEMAND50,UNCONSTRAINEDCAPACITY,CONSTRAINEDCAPACITY,NETINTERCHANGEUNDERSCARCITY,SURPLUSRESERVE,LORCONDITION,RUNTYPE,CALCULATEDLOR1LEVEL,CALCULATEDLOR2LEVEL,SS_SOLAR_UIGF,SS_WIND_UIGF',
+    range(from, to, HALF).flatMap((at) =>
+      perRegion((r) => {
+        const short = r === 'SA1' && at === TODAY + 3 * DAY + 18.5 * 60 * MINUTE;
+        return [quoted(at), r, 7000, 9000, 1000, -500, short ? 400 : 3500, short ? 1 : 0, 'LOR', 500, 250, 800, 1200];
+      }),
+    ),
+    7,
+  );
 const FOLDERS = {
   DispatchIS_Reports: {
     prefix: 'PUBLIC_DISPATCHIS_',
-    times: () => range(TODAY + 5 * MINUTE, TODAY + 1030 * MINUTE, 5 * MINUTE),
+    times: () => range(TODAY - DAY + 5 * MINUTE, TODAY + 1030 * MINUTE, 5 * MINUTE),
     csv: (t) =>
       report(
         table(
@@ -54,8 +67,8 @@ const FOLDERS = {
         ),
         table(
           'DISPATCH.REGIONSUM',
-          'SETTLEMENTDATE,REGIONID,INTERVENTION,DEMAND_AND_NONSCHEDGEN,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW,SS_WIND_CLEAREDMW,SS_SOLAR_CLEAREDMW',
-          perRegion((r) => [quoted(t), r, 0, 7000, 6500, 1500, 900, 600]),
+          'SETTLEMENTDATE,REGIONID,INTERVENTION,TOTALDEMAND,AVAILABLEGENERATION,NETINTERCHANGE,DEMAND_AND_NONSCHEDGEN,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW,SS_WIND_CLEAREDMW,SS_SOLAR_CLEAREDMW',
+          perRegion((r) => [quoted(t), r, 0, 6800, 9000, -500, 7000, 6500, 1500, 900, 600]),
         ),
         table('DISPATCH.INTERCONNECTORRES', 'SETTLEMENTDATE,INTERCONNECTORID,INTERVENTION,MWFLOW,EXPORTLIMIT,IMPORTLIMIT', [
           [quoted(t), 'V-SA', 0, 109.5, 109.5, -600],
@@ -89,6 +102,17 @@ const FOLDERS = {
         ),
       ),
   },
+  PDPASA: {
+    prefix: 'PUBLIC_PDPASA_',
+    times: () => [TODAY + 1050 * MINUTE],
+    csv: (t) => report(reserveTable('PDPASA', t, TODAY + DAY + 240 * MINUTE)),
+  },
+  Short_Term_PASA_Reports: {
+    prefix: 'PUBLIC_STPASA_',
+    times: () => [TODAY + 1020 * MINUTE],
+    // Starts early, so the overlap has to be dropped
+    csv: () => report(reserveTable('STPASA', TODAY + DAY + 180 * MINUTE, TODAY + 7 * DAY + 240 * MINUTE)),
+  },
   TradingIS_Reports: {
     prefix: 'PUBLIC_TRADINGIS_',
     times: () => range(TODAY - DAY + 5 * MINUTE, TODAY + 1025 * MINUTE, 5 * MINUTE),
@@ -101,7 +125,7 @@ const FOLDERS = {
     // The latest day is $100 dearer.
     csv: (t) => {
       const extra = t === TODAY - DAY ? 100 : 0;
-      const rows = [[100, 1000], [200, 3000]].flatMap(([price, mw]) => perRegion((r) => [quoted(t), r, 0, price + extra, mw, ...fcas()]));
+      const rows = [[100, 1000], [200, 3000]].flatMap(([price, mw], i) => perRegion((r) => [quoted(t + (i ? DAY + 240 * MINUTE : 960 * MINUTE)), r, 0, price + extra, mw, ...fcas()]));
       const columns = `SETTLEMENTDATE,REGIONID,INTERVENTION,RRP,TOTALDEMAND,${FCAS_COLUMNS}`;
       return report(table('DREGION.', columns, rows, 2), table('DREGION.', columns, rows, 3));
     },
@@ -112,9 +136,22 @@ const FOLDERS = {
     csv: (t) =>
       report(table('OPERATIONAL_DEMAND.ACTUAL', 'REGIONID,INTERVAL_DATETIME,OPERATIONAL_DEMAND', perRegion((r) => [r, quoted(t), 5000]))),
   },
+  'Operational_Demand/ACTUAL_DAILY': {
+    prefix: 'PUBLIC_ACTUAL_OPERATIONAL_DEMAND_DAILY_',
+    times: () => range(TODAY - 60 * DAY, TODAY - DAY, DAY),
+    csv: (t) =>
+      report(
+        table(
+          'OPERATIONAL_DEMAND.ACTUAL',
+          'REGIONID,INTERVAL_DATETIME,OPERATIONAL_DEMAND',
+          range(t + 270 * MINUTE, t + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, quoted(at), 5000])),
+          3,
+        ),
+      ),
+  },
   'Operational_Demand/FORECAST_HH': {
     prefix: 'PUBLIC_FORECAST_OPERATIONAL_DEMAND_HH_',
-    times: () => range(TODAY - 2 * DAY, TODAY + 1050 * MINUTE, HALF),
+    times: () => range(TODAY - 40 * DAY, TODAY + 1050 * MINUTE, HALF),
     csv: (t) =>
       report(
         table(

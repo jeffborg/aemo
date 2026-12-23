@@ -99,3 +99,32 @@ test('a missing file leaves a gap rather than failing the day', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => (url.includes('202612201200_') ? new Response('', { status: 404 }) : real(url)));
   assert.deepEqual(await data.loadDemandActual(TODAY - 5 * DAY, 'NEM'), []);
 });
+
+test('reserve runs for a week without gaps or repeats', async () => {
+  const points = (await data.loadReserve()).SA1;
+  assert.equal(points[0].time, TODAY + 17.5 * HOUR);
+  assert.equal(points.at(-1).time, TODAY + 7 * DAY + 4 * HOUR);
+  assert.ok(points.every((point, i) => !i || point.time - points[i - 1].time === 30 * MINUTE));
+  assert.equal(points[0].available, 10_500);
+  assert.equal(points[0].reserve, 3500);
+  assert.equal(points.find((point) => point.condition === 1).time, TODAY + 3 * DAY + 18.5 * HOUR);
+});
+
+test('recent prices join the daily file to the trading reports', async () => {
+  const points = (await data.loadRecentPrices()).NSW1;
+  assert.deepEqual(points.slice(0, 2), [
+    [TODAY + 4 * HOUR, 300], // the 16:00 price is more than 24 hours ago
+    [TODAY + 4 * HOUR + 5 * MINUTE, 97],
+  ]);
+  assert.equal(points.at(-1)[0], TODAY + 17 * HOUR + 5 * MINUTE);
+  // The same file still gives its totals
+  assert.equal(data.averagePrice(await data.loadDailyPrices(1), 'SA1', 'ENERGY'), 275);
+});
+
+test('supply and demand are read every 15 minutes, then at the latest dispatch', async () => {
+  const balance = await data.loadBalance();
+  assert.equal(balance.length, 97);
+  assert.equal(balance[0].time, TODAY - DAY + 17.25 * HOUR);
+  assert.equal(balance.at(-1).time, TODAY + 17 * HOUR + 10 * MINUTE);
+  assert.deepEqual(balance[0].regions.QLD1, { available: 9500, demand: 7000, reserve: 2700, wind: 900, solar: 600 });
+});

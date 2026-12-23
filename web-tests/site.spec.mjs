@@ -471,6 +471,37 @@ test('market notices list newest first and open in full', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Show older notices' })).toBeHidden();
 });
 
+test('pinching resizes notice text, never the page, and is remembered', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium' || !test.info().project.use.hasTouch, 'needs scripted touches');
+  await page.goto('/#notices');
+  const card = page.locator('.notices .card').first();
+  await expect(card).toBeVisible();
+  const client = await page.context().newCDPSession(page);
+  const pinch = async (from, to) => {
+    const touch = (type, ...points) =>
+      client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    const fingers = (d) => [[200, 400 - d], [200, 400 + d]];
+    await touch('touchStart', ...fingers(from));
+    for (let i = 1; i <= 5; i++) await touch('touchMove', ...fingers(from + ((to - from) * i) / 5));
+    await touch('touchEnd');
+  };
+  const size = (locator) => locator.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  await pinch(50, 75);
+  expect(await size(card)).toBeCloseTo(24, 0);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await card.click();
+  const body = page.locator('dialog .body');
+  const before = await size(body);
+  await pinch(75, 50);
+  expect(await size(body)).toBeCloseTo((before * 2) / 3, 0);
+  await pinch(20, 200);
+  expect(await size(body)).toBeCloseTo(0.92 * 16 * 2.5, 0);
+  expect(await page.evaluate(() => visualViewport.scale)).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.reload();
+  expect(await size(card)).toBeCloseTo(40, 0);
+});
+
 test('the menu leads to market notices', async ({ page }) => {
   await page.goto('/#prices');
   const link = page.locator('#menu').getByRole('link', { name: 'Market notices' });
@@ -483,10 +514,93 @@ test('the menu leads to market notices', async ({ page }) => {
   await expect(page.locator('#menu')).toBeHidden();
 });
 
-test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices']) {
+test('week-ahead reserve shows one region, and the lowest point of each', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('main').getByRole('link', { name: 'Week-ahead reserve' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('NSW forecast reserve, next 7 days');
+  await expect(page.locator('.updated')).toHaveText('Forecast to 29/12/2026 04:00');
+  await expect(page.locator('#tabs').getByRole('button', { name: 'NEM' })).toBeHidden();
+  await expect(page.locator('.line')).toHaveCount(4);
+  await page.getByRole('button', { name: 'Wind available' }).click();
+  await expect(page.locator('.line')).toHaveCount(5);
+  await page.getByRole('button', { name: 'Demand', exact: true }).click();
+  await expect(page.locator('.line')).toHaveCount(4);
+  await expect(page.locator('.extra tr', { hasText: 'SA' })).toHaveText(/400 MW.*18:30, 25\/12.*LOR1/);
+  await expect(page.locator('.extra tr', { hasText: 'VIC' })).toHaveText(/3,500 MW.*None/);
+  await page.locator('#tabs').getByRole('button', { name: 'SA' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA forecast reserve, next 7 days');
+  await page.getByRole('link', { name: '‹ Home' }).click();
+  await expect(page.locator('.map')).toBeVisible();
+});
+
+test('region summary charts supply, demand and price, which zoom together', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('main').getByRole('link', { name: 'Region summary' }).click();
+  await expect(page.locator('.chart-title').first()).toHaveText('NSW supply and demand, last 24 hours');
+  await expect(page.locator('.updated')).toHaveText('Last dispatch interval 22/12/2026 17:10');
+  const [supply, price] = [page.locator('.chart').first(), page.locator('.chart.prices')];
+  await expect(supply.locator('.line')).toHaveCount(5);
+  await expect(price.locator('.line')).toHaveCount(1);
+  await price.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(supply.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  await supply.getByRole('button', { name: 'Reset zoom' }).click();
+  await expect(price.getByRole('button', { name: 'Reset zoom' })).toBeHidden();
+  await page.locator('#tabs').getByRole('button', { name: 'TAS' }).click();
+  await expect(page.locator('.chart-title').first()).toHaveText('TAS supply and demand, last 24 hours');
+});
+
+test('stations can be searched, filtered and opened', async ({ page }) => {
+  await page.goto('/#supply/NEM');
+  await page.locator('main').getByRole('link', { name: 'Station output' }).click();
+  const cards = page.locator('.stations .card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveText(/Bayswater Power Station\s*NSW · Black coal · 660 MW maximum\s*600 MW/);
+  await page.getByLabel('Fuel').selectOption('battery');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('Hornsdale Power Reserve');
+  await page.getByLabel('Fuel').selectOption('');
+  await page.locator('#tabs').getByRole('button', { name: 'VIC' }).click();
+  await expect(page.locator('.stations')).toHaveText('No stations match');
+  await page.locator('#tabs').getByRole('button', { name: 'NEM' }).click();
+  await page.getByRole('searchbox').fill('bw01');
+  await expect(cards).toHaveCount(1);
+  await cards.click();
+  await expect(page.locator('.chart-title')).toHaveText('Bayswater Power Station');
+  await expect(page.locator('#tabs')).toBeHidden();
+  await expect(page.locator('.line')).toHaveCount(1);
+  await expect(page.locator('.extra')).toContainText('BW01');
+  await expect(page.locator('.extra')).toHaveText(/Energy value, last 24 hours\s*\$776K/);
+  await page.getByRole('link', { name: '‹ All stations' }).click();
+  await expect(page.getByRole('searchbox')).toHaveValue('bw01');
+  await expect(cards).toHaveCount(1);
+});
+
+test('forecast accuracy compares the three forecasts', async ({ page }) => {
+  await page.goto('/#demand/SA1');
+  await page.locator('main').getByRole('link', { name: 'Forecast accuracy' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA average demand forecast error');
+  await expect(page.locator('.updated')).toHaveText('28 trading days to 22/12/2026 04:00', { timeout: 15_000 });
+  await expect(page.locator('.line')).toHaveCount(3);
+  await expect(page.locator('.extra tr', { hasText: '1Hr ahead' })).toHaveText(/199 MW\s*199 MW\s*4\.0%/);
+  const before = requests;
+  await page.reload();
+  await expect(page.locator('.line')).toHaveCount(3);
+  expect(requests - before).toBeLessThan(10);
+});
+
+test('icons stay small, whatever they are called', async ({ page }) => {
+  for (const view of ['home', 'demand', 'supply']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card' }[view] ?? '.plot').first()).toBeVisible();
+    await expect(page.locator(view === 'home' ? '.tiles' : '.plot').first()).toBeVisible();
+    const heights = await page.locator('.icon:visible').evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().height));
+    expect(Math.max(...heights)).toBeLessThan(40);
+  }
+});
+
+test('no sideways scrolling on any view', async ({ page }) => {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+    await page.goto(`/#${view}`);
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });

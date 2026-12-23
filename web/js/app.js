@@ -1,9 +1,11 @@
+import { LEADS, LEAD_DAYS, errors, loadAccuracy } from './accuracy.js';
 import {
   AVERAGE_DAYS,
   FUELS,
   MARKETS,
   REGIONS,
   averagePrice,
+  loadBalance,
   loadCumulative,
   loadDailyPrices,
   loadDemandActual,
@@ -13,6 +15,8 @@ import {
   loadPeakDemand,
   loadPredispatch,
   loadPriceHistory,
+  loadRecentPrices,
+  loadReserve,
   loadSupply,
   regionName,
 } from './data.js';
@@ -21,13 +25,18 @@ import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { attachMenu } from './menu.js';
 import { loadNotices } from './notices.js';
+import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
-import { attachMapZoom } from './zoom.js';
+import { attachMapZoom, attachTextZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy' };
+// Views without their own tab: the tab they sit under, and where their back link goes
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+// Views that show one region at a time, never the whole NEM
+const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
 const HISTORY_DAYS = { demand: 58, prices: 13 };
 // How many market notices to show at a time
@@ -39,7 +48,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE, station: '', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -52,8 +61,9 @@ const axisDollars = (value) =>
 const shortDollars = (value) =>
   `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-AU', { notation: 'compact', maximumSignificantDigits: 3 })}`;
 const marketName = () => Object.fromEntries(MARKETS)[state.market];
-const icon = (name) => `<svg class="icon ${name}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const icon = (name) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const CLIP = [-200, 600];
+const activeRegion = () => (state.region === 'NEM' && ONE_REGION.includes(state.view) ? 'NSW1' : state.region);
 const viewDay = () => state.day ?? startOfDay(nemNow());
 
 // Positive flow runs from the first region to the second. Arrows show where
@@ -137,7 +147,11 @@ async function renderHome(isCurrent) {
         </div>
       </div>
       <div class="outlook"></div>
-      <p class="more"><a class="button" href="#notices">${icon('notice')} Market notices</a></p>`;
+      <p class="more">
+        <a class="button" href="#notices">${icon('notice')} Market notices</a>
+        <a class="button" href="#summary">${icon('chart')} Region summary</a>
+        <a class="button" href="#reserve">${icon('chart')} Week-ahead reserve</a>
+      </p>`;
     const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
     attachMapZoom($('.map'), $('.stage'), zoomIn, zoomOut);
     drawMap();
@@ -193,12 +207,19 @@ function drawMap() {
   );
 }
 
+function backLink() {
+  let [view, name] = PARENTS[state.view] ?? [];
+  if (state.view === 'prices') [view, name] = ['prices', 'All prices'];
+  if (state.station) [view, name] = [`stations/${state.region}`, 'All stations'];
+  return view ? `<a class="back" href="#${view}">‹ ${name}</a>` : '';
+}
+
 /** Tabs, heading and chart holder shared by the chart views. Kept across refreshes. */
 function chartPage(title, controls = '') {
-  const key = [state.view, state.region, state.chart, state.market, viewDay()].join('/');
+  const key = [state.view, activeRegion(), state.chart, state.station, state.market, viewDay()].join('/');
   if (main.dataset.key !== key) {
     main.dataset.key = key;
-    main.innerHTML = `${state.view === 'prices' ? '<a class="back" href="#prices">‹ All prices</a>' : ''}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
+    main.innerHTML = `${backLink()}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
       <div class="chart"></div>${controls}<div class="extra"></div>`;
     $('#clip')?.addEventListener('change', (event) => {
       state.clipSpikes = event.target.checked;
@@ -225,7 +246,7 @@ function dayPicker(extra = '') {
 const when = (time) => (time > startOfDay(nemNow()) + DAY ? `${formatTime(time)}, ${formatDate(time)}` : formatTime(time));
 
 const updated = (text) => ($('.updated').textContent = text);
-const scope = () => (state.region === 'NEM' ? 'NEM' : regionName(state.region));
+const scope = () => (activeRegion() === 'NEM' ? 'NEM' : regionName(activeRegion()));
 
 const onZoom = (zoom) => (state.zoom = zoom);
 
@@ -266,7 +287,8 @@ async function renderDemand(isCurrent) {
   });
   $('.extra').innerHTML = `<p class="note">Day ahead is AEMO's forecast issued around midday the day before.${
     region === 'NEM' ? ' The NEM band adds up the regional 10% and 90% levels, so it is slightly wider than a true NEM-wide interval.' : ''
-  }</p>`;
+  }</p>
+  <p class="more"><a class="button" href="#accuracy/${region}">${icon('chart')} Forecast accuracy</a></p>`;
 }
 
 const noForecast = Object.fromEntries(REGIONS.map((id) => [id, []]));
@@ -539,14 +561,248 @@ async function renderSupply(isCurrent) {
     </table>
     <p class="note">Metered output of registered units, plus AEMO's rooftop solar estimate${
       rooftopTime ? ` (latest ${formatTime(rooftopTime)})` : ''
-    }.</p>`;
+    }.</p>
+    <p class="more"><a class="button" href="#stations/${region}">${icon('bolt')} Station output</a></p>`;
+}
+
+async function renderAccuracy(isCurrent) {
+  const { region } = state;
+  chartPage(`${scope()} average demand forecast error`);
+  const days = await loadAccuracy((count, total) => {
+    if (isCurrent() && !$('.plot')) updated(`Checking ${count} of ${total} days…`);
+  });
+  if (!isCurrent()) return;
+  updated(`${days.length} trading days to ${formatDateTime(days.at(-1).time)}`);
+  const colors = { one: 'violet', four: 'aqua', day: 'blue' };
+  drawChart($('.chart'), {
+    label: `${scope()} average demand forecast error each day`,
+    start: days[0].time - DAY / 2,
+    end: days.at(-1).time + DAY / 2,
+    zoom: state.zoom,
+    onZoom,
+    format: mw,
+    series: LEADS.map(([id, name]) => ({
+      id: `-${id}`,
+      name,
+      color: `var(--${colors[id]})`,
+      points: days.flatMap(({ time, areas }) => (areas[region][id]?.count ? [[time, errors([areas[region][id]]).mae]] : [])),
+      hidden: state.shown.has(`-${id}`),
+    })),
+    onToggle: toggle,
+  });
+  const week = days.slice(-LEAD_DAYS);
+  const row = ([id, name]) => {
+    const found = errors(week.flatMap(({ areas }) => areas[region][id] ?? []));
+    return `<tr><th>${name}</th>${found ? `<td>${mw(found.mae)}</td><td>${mw(found.rmse)}</td><td>${found.percent.toFixed(1)}%</td>` : '<td>–</td><td>–</td><td>–</td>'}</tr>`;
+  };
+  $('.extra').innerHTML = `<table>
+      <thead><tr><th>Last ${week.length} days</th><th>Average error</th><th>RMSE</th><th>Of demand</th></tr></thead>
+      <tbody>${LEADS.map(row).join('')}</tbody>
+    </table>
+    <p class="note">AEMO's middle forecast against actual operational demand, on the hour. RMSE counts large misses more heavily. Day ahead is the forecast issued around midday the day before. The 1 and 4 hour lines start a week back, and grow as this device saves more days.</p>`;
+}
+
+let stations = []; // the latest reading of each, once loaded
+
+const fuelNames = Object.fromEntries(FUELS);
+const about = ({ region, fuels, maximum }) =>
+  `${regionName(region)} · ${fuels.map((fuel) => fuelNames[fuel]).join(', ')}${maximum ? ` · ${mw(maximum)} maximum` : ''}`;
+
+function drawStations() {
+  const words = state.search.toLowerCase().split(/\s+/);
+  const found = stations.filter(
+    ({ name, region, fuels, units }) =>
+      (state.region === 'NEM' || region === state.region) &&
+      (!state.fuel || fuels.includes(state.fuel)) &&
+      words.every((word) => `${name} ${units.map((unit) => unit.duid).join(' ')}`.toLowerCase().includes(word)),
+  );
+  setHtml(
+    $('.stations'),
+    found
+      .map(
+        (station) => `<a class="card" href="#stations/${state.region}/${encodeURIComponent(station.name)}">
+          <i style="background:var(--${station.fuels[0]})"></i><span>${escapeHtml(station.name)}<small>${about(station)}</small></span><b>${mw(station.output)}</b></a>`,
+      )
+      .join('') || '<p class="loading">No stations match</p>',
+  );
+}
+
+async function renderStations(isCurrent) {
+  if (state.station) return renderStation(isCurrent);
+  if (!$('.stations')) {
+    main.innerHTML = `${backLink()}
+      <div class="controls">
+        <label><input type="search" placeholder="Search stations" aria-label="Search stations"></label>
+        <label>Fuel <select><option value="">All</option>${FUELS.filter(([fuel]) => fuel !== 'rooftop')
+          .map(([fuel, name]) => `<option value="${fuel}">${name}</option>`)
+          .join('')}</select></label>
+      </div>
+      <p class="updated">Loading…</p><div class="stations"></div>`;
+    const [search, fuel] = [$('[type=search]'), $('select')];
+    search.value = state.search;
+    fuel.value = state.fuel;
+    search.addEventListener('input', () => {
+      state.search = search.value.trim();
+      drawStations();
+    });
+    fuel.addEventListener('change', () => {
+      state.fuel = fuel.value;
+      drawStations();
+    });
+  }
+  if (stations.length) drawStations();
+  const latest = await loadStations();
+  if (!isCurrent()) return;
+  stations = latest.stations;
+  updated(`Output at ${formatDateTime(latest.time)}, highest first`);
+  drawStations();
+}
+
+async function renderStation(isCurrent) {
+  chartPage(state.station);
+  const latest = await loadStations();
+  if (!isCurrent()) return;
+  stations = latest.stations;
+  const station = stations.find(({ name }) => name === state.station);
+  if (!station) return updated('No output reported for this station');
+  const { points, value } = await loadStationHistory(station, (count, total) => {
+    if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} readings…`);
+  });
+  if (!isCurrent()) return;
+  updated(about(station));
+  drawChart($('.chart'), {
+    label: `${station.name} output`,
+    start: latest.time - DAY,
+    end: latest.time,
+    zoom: state.zoom,
+    onZoom,
+    format: mw,
+    series: [{ id: 'output', name: 'Output', color: `var(--${station.fuels[0]})`, points }],
+  });
+  $('.extra').innerHTML = `<table>
+      <thead><tr><th>Unit</th><th>Output</th><th>Maximum</th></tr></thead>
+      <tbody>${station.units
+        .map((unit) => `<tr><th><i style="background:var(--${unit.fuel})"></i>${escapeHtml(unit.duid)}</th><td>${mw(unit.output)}</td><td>${unit.maximum ? mw(unit.maximum) : '–'}</td></tr>`)
+        .join('')}
+      <tr class="total"><th>Total</th><td>${mw(station.output)}</td><td>${mw(station.maximum)}</td></tr>
+      <tr><th>Energy value, last 24 hours</th><td>${shortDollars(value)}</td><td></td></tr></tbody>
+    </table>
+    <p class="note">Output at ${formatDateTime(latest.time)}. Energy value is the output times the regional price every 5 minutes. It leaves out losses, contracts, FCAS and running costs, so it isn't what the station earned.</p>`;
+}
+
+async function renderSummary(isCurrent) {
+  const id = activeRegion();
+  chartPage(`${scope()} supply and demand, last 24 hours`, '<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>');
+  const progress = {};
+  const report = (part) => (count, total) => {
+    progress[part] = [count, total];
+    if (!isCurrent() || $('.plot') || count % 12) return;
+    const [done, all] = Object.values(progress).reduce((sum, each) => [sum[0] + each[0], sum[1] + each[1]], [0, 0]);
+    updated(`Loading ${done} of ${all} reports…`);
+  };
+  const [balance, prices] = await Promise.all([loadBalance(report('balance')), loadRecentPrices(report('prices'))]);
+  if (!isCurrent()) return;
+  const latest = balance.at(-1);
+  if (!latest) return updated('No dispatch published yet');
+  updated(`Last dispatch interval ${formatDateTime(latest.time)}`);
+  const line = (field, name, color) => ({
+    id: `-${field}`,
+    name,
+    color: `var(--${color})`,
+    points: balance.map(({ time, regions }) => [time, regions[id][field]]),
+    hidden: state.shown.has(`-${field}`),
+  });
+  // Both charts share a time axis, and zoom together
+  const points = prices[id];
+  if (live && live.time > (points.at(-1)?.[0] ?? 0)) points.push([live.time, live.regions[id].prices.ENERGY]);
+  const end = Math.max(latest.time, points.at(-1)?.[0] ?? 0);
+  const charts = [
+    {
+      root: $('.chart'),
+      label: `${scope()} supply and demand`,
+      format: mw,
+      series: [
+        line('available', 'Available + net imports', 'violet'),
+        line('demand', 'Demand and non-scheduled', 'red'),
+        line('reserve', 'Reserve', 'aqua'),
+        line('wind', 'Large wind', 'green'),
+        line('solar', 'Large solar', 'yellow'),
+      ],
+      onToggle: toggle,
+    },
+    {
+      root: $('.chart.prices'),
+      label: `${scope()} energy price`,
+      format: axisDollars,
+      series: [{ id: 'price', name: 'Energy price', color: 'var(--orange)', points }],
+    },
+  ];
+  const draw = (chart) =>
+    drawChart(chart.root, {
+      ...chart,
+      start: end - DAY,
+      end,
+      zoom: state.zoom,
+      onZoom(zoom) {
+        state.zoom = zoom;
+        charts.filter((other) => other !== chart).forEach(draw);
+      },
+    });
+  charts.forEach(draw);
+  $('.extra').innerHTML = '<p class="note">Reserve is the generation on offer plus net imports, less demand. It is a guide rather than an AEMO figure. The supply chart has a point every 15 minutes, the price chart every 5.</p>';
+}
+
+async function renderReserve(isCurrent) {
+  chartPage(`${scope()} forecast reserve, next 7 days`);
+  const reserve = await loadReserve();
+  if (!isCurrent()) return;
+  const points = reserve[activeRegion()];
+  if (!points.length) return updated('No forecast published yet');
+  updated(`Forecast to ${formatDateTime(points.at(-1).time)}`);
+  // Ids with a dash start out showing, and the rest start hidden
+  const line = (field, name, color, shown = true) => ({
+    id: shown ? `-${field}` : field,
+    name,
+    color: `var(--${color})`,
+    points: points.map((point) => [point.time, point[field]]),
+    hidden: state.shown.has(`-${field}`) || (!shown && !state.shown.has(field)),
+  });
+  drawChart($('.chart'), {
+    label: `${scope()} forecast reserve`,
+    start: points[0].time,
+    end: points.at(-1).time,
+    zoom: state.zoom,
+    onZoom,
+    format: mw,
+    series: [
+      line('available', 'Capacity + net imports', 'blue'),
+      line('demand', 'Demand', 'red'),
+      line('reserve', 'Reserve', 'aqua'),
+      line('lor1', 'LOR1 level', 'orange', false),
+      line('lor2', 'LOR2 level', 'violet'),
+      line('wind', 'Wind available', 'green', false),
+      line('solar', 'Solar available', 'yellow', false),
+    ],
+    onToggle: toggle,
+  });
+  const row = (id) => {
+    if (!reserve[id].length) return '<td>–</td><td>–</td><td>–</td>';
+    const lowest = reserve[id].reduce((a, b) => (b.reserve < a.reserve ? b : a));
+    const worst = Math.max(...reserve[id].map((point) => point.condition));
+    return `<td>${mw(lowest.reserve)}</td><td>${formatTime(lowest.time)}, ${formatDate(lowest.time)}</td><td>${worst ? `<b>LOR${worst}</b>` : 'None'}</td>`;
+  };
+  $('.extra').innerHTML = `<div class="scroller"><table>
+      <thead><tr><th>Region</th><th>Lowest reserve</th><th>At</th><th>Shortfall forecast</th></tr></thead>
+      <tbody>${REGIONS.map((id) => `<tr><th>${regionName(id)}</th>${row(id)}</tr>`).join('')}</tbody>
+    </table></div>
+    <p class="note">Reserve is the spare capacity left after meeting demand. AEMO forecasts a lack of reserve when it drops below a set level: LOR1 is the earliest warning, LOR2 means losing the largest unit could cut supply, and LOR3 means supply would be cut.</p>`;
 }
 
 const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 async function renderNotices(isCurrent) {
   if (!$('.notices')) {
-    main.innerHTML = `<a class="back" href="#home">‹ Home</a>
+    main.innerHTML = `${backLink()}
       <div class="notices"><p class="loading">Loading…</p></div>
       <p class="more" hidden><button type="button" class="button">Show older notices</button></p>
       <dialog aria-labelledby="notice-heading"></dialog>`;
@@ -556,6 +812,7 @@ async function renderNotices(isCurrent) {
       render();
     });
     const dialog = $('dialog');
+    attachTextZoom($('.notices'), dialog);
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) dialog.close(); // the backdrop
     });
@@ -584,7 +841,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy };
 
 const problems = {};
 
@@ -626,13 +883,14 @@ async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
   $('h1').textContent = TITLES[state.view];
-  $('#tabs').hidden = ['home', 'notices'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices'].includes(state.view) || (state.view === 'prices' && !state.chart);
   for (const link of document.querySelectorAll('nav a')) {
-    if (link.hash === `#${state.view}`) link.setAttribute('aria-current', 'page');
+    if (link.hash === `#${PARENTS[state.view]?.[0] ?? state.view}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   for (const button of document.querySelectorAll('#tabs button')) {
-    button.setAttribute('aria-pressed', String(button.value === state.region));
+    button.setAttribute('aria-pressed', String(button.value === activeRegion()));
+    button.hidden = button.value === 'NEM' && ONE_REGION.includes(state.view);
   }
   try {
     await VIEWS[state.view](isCurrent);
@@ -647,9 +905,10 @@ async function render() {
 function navigate() {
   const [view, region, chart, market] = location.hash.slice(1).split('/');
   const next = VIEWS[view] ? view : 'home';
+  const nextStation = next === 'stations' && chart ? decodeURIComponent(chart) : '';
   // Prices start with an overview, and picking a region there opens a chart
   const nextChart = next === 'prices' && TABS.includes(region) ? (CHARTS[chart] ? chart : 'price') : '';
-  if (next !== state.view || nextChart !== state.chart || !main.childElementCount) {
+  if (next !== state.view || nextChart !== state.chart || nextStation !== state.station || !main.childElementCount) {
     state.day = null;
     state.zoom = null;
     state.shown.clear();
@@ -660,6 +919,7 @@ function navigate() {
   }
   state.view = next;
   state.chart = nextChart;
+  state.station = nextStation;
   if (MARKETS.some(([id]) => id === market)) state.market = market;
   else if (nextChart) state.market = 'ENERGY';
   if (TABS.includes(region)) state.region = region;
@@ -674,7 +934,7 @@ $('#tabs').addEventListener('click', (event) => {
 });
 
 // Don't redraw underneath someone reading a tooltip or table
-const busy = () => $('.tip:not([hidden])') || $('.data-table[open]') || isGesturing($('.chart'));
+const busy = () => $('.tip:not([hidden])') || $('.data-table[open]') || [...document.querySelectorAll('.chart')].some(isGesturing);
 const refresh = () => {
   if (!document.hidden && !busy()) render();
 };
