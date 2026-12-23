@@ -161,11 +161,11 @@ function keep(key, load) {
 
 /**
  * Fetch and parse one published file. Files never change, so results are kept, after
- * boiling them down with `reduce` if given.
+ * boiling them down with `reduce` if given. Name the function if a file has more than one.
  */
 export function readReport(folder, name, wanted, reduce = (tables) => tables) {
   const path = `${folder}/${name}`;
-  return keep(`${path} ${wanted}`, async () => {
+  return keep(`${path} ${wanted} ${reduce.name}`, async () => {
     const response = await request(path);
     return reduce(await parseReport(unzipStream(response.body), wanted));
   });
@@ -177,8 +177,8 @@ export function readText(folder, name, parse) {
   return keep(path, async () => parse(await (await request(path)).text()));
 }
 
-export async function readLatest(folder, wanted) {
+export async function readLatest(folder, wanted, reduce) {
   const [name] = await listFiles(folder, { limit: 1 });
   if (!name) throw new Error(`No files in ${folder}`);
-  return readReport(folder, name, wanted);
+  return readReport(folder, name, wanted, reduce);
 }

@@ -35,8 +35,10 @@ class BuildUnitsTests(unittest.TestCase):
         self.assertGreater(len(units), 300)
         fuels = {"black_coal", "brown_coal", "gas", "hydro", "wind", "solar", "battery", "other"}
         regions = {"NSW1", "QLD1", "SA1", "TAS1", "VIC1"}
-        for duid, (fuel, region) in units.items():
+        for duid, (fuel, region, station, maximum) in units.items():
             with self.subTest(duid=duid):
+                self.assertTrue(station)
+                self.assertGreaterEqual(maximum, 0)
                 self.assertIn(fuel, fuels)
                 self.assertIn(region, regions)
 

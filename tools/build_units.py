@@ -1,4 +1,4 @@
-"""Rebuild web/units.json (DUID -> fuel and region) from AEMO's NEM registration list.
+"""Rebuild web/units.json (DUID -> fuel, region, station and maximum MW) from AEMO's NEM registration list.
 
 Run occasionally to pick up newly registered units:
 
@@ -21,7 +21,7 @@ SOURCE = (
 )
 OUTPUT = Path(__file__).resolve().parent.parent / "web" / "units.json"
 # Units that report SCADA under a DUID the registration list doesn't use.
-EXTRA_UNITS = {"PORTWF": ["wind", "VIC1"]}
+EXTRA_UNITS = {"PORTWF": ["wind", "VIC1", "Portland Wind Farm", 149]}
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
@@ -54,6 +54,14 @@ def classify(primary: str, descriptor: str) -> str:
     return "other"
 
 
+def megawatts(text: str) -> float:
+    try:
+        value = round(float(text), 1)
+    except ValueError:  # blank or "-"
+        return 0
+    return int(value) if value == int(value) else value
+
+
 def main() -> None:
     request = urllib.request.Request(SOURCE, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(request, timeout=60) as response:
@@ -77,7 +85,7 @@ def main() -> None:
             if not duid or duid == "-" or get("Dispatch Type") == "Load":
                 continue
             fuel = classify(get("Fuel Source - Primary"), get("Fuel Source - Descriptor"))
-            units[duid] = [fuel, region]
+            units[duid] = [fuel, region, get("Station Name"), megawatts(get("Max Cap generation (MW)"))]
 
     if len(units) < 300:
         raise SystemExit(f"Only found {len(units)} units; has the spreadsheet layout changed?")
