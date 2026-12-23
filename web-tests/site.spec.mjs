@@ -549,6 +549,45 @@ test('region summary charts supply, demand and price, which zoom together', asyn
   await expect(page.locator('.chart-title').first()).toHaveText('TAS supply and demand, last 24 hours');
 });
 
+test('stations can be searched, filtered and opened', async ({ page }) => {
+  await page.goto('/#supply/NEM');
+  await page.locator('main').getByRole('link', { name: 'Station output' }).click();
+  const cards = page.locator('.stations .card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveText(/Bayswater Power Station\s*NSW · Black coal · 660 MW maximum\s*600 MW/);
+  await page.getByLabel('Fuel').selectOption('battery');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('Hornsdale Power Reserve');
+  await page.getByLabel('Fuel').selectOption('');
+  await page.locator('#tabs').getByRole('button', { name: 'VIC' }).click();
+  await expect(page.locator('.stations')).toHaveText('No stations match');
+  await page.locator('#tabs').getByRole('button', { name: 'NEM' }).click();
+  await page.getByRole('searchbox').fill('bw01');
+  await expect(cards).toHaveCount(1);
+  await cards.click();
+  await expect(page.locator('.chart-title')).toHaveText('Bayswater Power Station');
+  await expect(page.locator('#tabs')).toBeHidden();
+  await expect(page.locator('.line')).toHaveCount(1);
+  await expect(page.locator('.extra')).toContainText('BW01');
+  await expect(page.locator('.extra')).toHaveText(/Energy value, last 24 hours\s*\$776K/);
+  await page.getByRole('link', { name: '‹ All stations' }).click();
+  await expect(page.getByRole('searchbox')).toHaveValue('bw01');
+  await expect(cards).toHaveCount(1);
+});
+
+test('forecast accuracy compares the three forecasts', async ({ page }) => {
+  await page.goto('/#demand/SA1');
+  await page.locator('main').getByRole('link', { name: 'Forecast accuracy' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA average demand forecast error');
+  await expect(page.locator('.updated')).toHaveText('28 trading days to 22/12/2026 04:00', { timeout: 15_000 });
+  await expect(page.locator('.line')).toHaveCount(3);
+  await expect(page.locator('.extra tr', { hasText: '1Hr ahead' })).toHaveText(/199 MW\s*199 MW\s*4\.0%/);
+  const before = requests;
+  await page.reload();
+  await expect(page.locator('.line')).toHaveCount(3);
+  expect(requests - before).toBeLessThan(10);
+});
+
 test('icons stay small, whatever they are called', async ({ page }) => {
   for (const view of ['home', 'demand', 'supply']) {
     await page.goto(`/#${view}`);
@@ -559,9 +598,9 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card' }[view] ?? '.plot').first()).toBeVisible();
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });
