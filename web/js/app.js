@@ -20,15 +20,18 @@ import { drawChart, isGesturing } from './chart.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { attachMenu } from './menu.js';
+import { loadNotices } from './notices.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
 import { attachMapZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices' };
 // How many days back each report folder goes
 const HISTORY_DAYS = { demand: 58, prices: 13 };
+// How many market notices to show at a time
+const NOTICE_PAGE = 30;
 // What the prices view can chart, once a region is picked
 const CHARTS = { price: renderPriceChart, cumulative: renderCumulative, average: renderAverages };
 
@@ -36,7 +39,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -133,7 +136,8 @@ async function renderHome(isCurrent) {
           <button type="button" aria-label="Zoom in">+</button>
         </div>
       </div>
-      <div class="outlook"></div>`;
+      <div class="outlook"></div>
+      <p class="more"><a class="button" href="#notices">${icon('notice')} Market notices</a></p>`;
     const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
     attachMapZoom($('.map'), $('.stage'), zoomIn, zoomOut);
     drawMap();
@@ -538,7 +542,49 @@ async function renderSupply(isCurrent) {
     }.</p>`;
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices };
+const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+async function renderNotices(isCurrent) {
+  if (!$('.notices')) {
+    main.innerHTML = `<a class="back" href="#home">‹ Home</a>
+      <div class="notices"><p class="loading">Loading…</p></div>
+      <p class="more" hidden><button type="button" class="button">Show older notices</button></p>
+      <dialog aria-labelledby="notice-heading"></dialog>`;
+    $('.more button').addEventListener('click', (event) => {
+      event.target.disabled = true;
+      state.notices += NOTICE_PAGE;
+      render();
+    });
+    const dialog = $('dialog');
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) dialog.close(); // the backdrop
+    });
+  }
+  try {
+    const { notices, total } = await loadNotices(state.notices);
+    if (!isCurrent()) return;
+    const about = ({ id, type, time }) => `<small>${escapeHtml(type)}</small><small>${escapeHtml(id)} · ${formatDateTime(time)}</small>`;
+    setHtml(
+      $('.notices'),
+      notices.map((notice) => `<button type="button" class="card" value="${escapeHtml(notice.id)}">${escapeHtml(notice.heading)}${about(notice)}</button>`).join('') ||
+        '<p class="loading">No notices published</p>',
+    );
+    $('.notices').onclick = (event) => {
+      const id = event.target.closest('button')?.value;
+      const notice = notices.find((each) => each.id === id);
+      if (!notice) return;
+      const dialog = $('dialog');
+      dialog.innerHTML = `<form method="dialog"><h2 id="notice-heading">${escapeHtml(notice.heading)}</h2>
+        <div class="body" tabindex="0" autofocus>${escapeHtml(notice.body)}<p>${about(notice)}</p></div><button>Close</button></form>`;
+      dialog.showModal();
+    };
+    $('.more').hidden = total <= state.notices;
+  } finally {
+    if (isCurrent()) $('.more button').disabled = false;
+  }
+}
+
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices };
 
 const problems = {};
 
@@ -580,7 +626,7 @@ async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
   $('h1').textContent = TITLES[state.view];
-  $('#tabs').hidden = state.view === 'home' || (state.view === 'prices' && !state.chart);
+  $('#tabs').hidden = ['home', 'notices'].includes(state.view) || (state.view === 'prices' && !state.chart);
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === `#${state.view}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -607,6 +653,7 @@ function navigate() {
     state.day = null;
     state.zoom = null;
     state.shown.clear();
+    state.notices = NOTICE_PAGE;
     problems.view = null;
     delete main.dataset.key;
     main.innerHTML = '<p class="loading">Loading…</p>';

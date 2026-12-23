@@ -381,7 +381,7 @@ test('map buttons zoom the map only, and a new price keeps the zoom', async ({ p
   expect(await stageWidth(page)).toBeCloseTo(whole * 2, 0);
   const after = await page.locator('.outlook').boundingBox();
   expect([after.x, after.width]).toEqual([outlook.x, outlook.width]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   summary = dashboard(1035);
   await untilDue(page);
   await expect(page.locator('.key-card')).toContainText('17:15', { timeout: 10_000 });
@@ -450,10 +450,43 @@ test('can be installed as an app', async ({ page, browserName }) => {
   expect(installabilityErrors.map((e) => e.errorId).filter((id) => id !== 'in-incognito')).toEqual([]);
 });
 
+test('market notices list newest first and open in full', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('main').getByRole('link', { name: 'Market notices' }).click();
+  await expect(page.locator('h1')).toHaveText('Market notices');
+  const cards = page.locator('.notices .card');
+  await expect(cards).toHaveCount(30);
+  await expect(cards.first()).toHaveText('Direction - SA region <b>22/12/2026</b>MARKET INTERVENTION147035 · 22/12/2026 17:05');
+  await cards.first().click();
+  const dialog = page.getByRole('dialog', { name: 'Direction - SA region' });
+  await expect(dialog).toContainText('Text of notice 147035 with <i>odd</i> characters & all.');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
+  await cards.nth(1).click();
+  await expect(page.getByRole('dialog')).toContainText('Text of notice 147034');
+  await page.mouse.click(5, 300);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.getByRole('button', { name: 'Show older notices' }).click();
+  await expect(cards).toHaveCount(35);
+  await expect(page.getByRole('button', { name: 'Show older notices' })).toBeHidden();
+});
+
+test('the menu leads to market notices', async ({ page }) => {
+  await page.goto('/#prices');
+  const link = page.locator('#menu').getByRole('link', { name: 'Market notices' });
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await link.click();
+  await expect(page.locator('.notices .card')).toHaveCount(30);
+  await expect(page.locator('#menu')).toBeHidden();
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await link.click();
+  await expect(page.locator('#menu')).toBeHidden();
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator(['home', 'prices'].includes(view) ? '.tiles' : '.plot').first()).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card' }[view] ?? '.plot').first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });

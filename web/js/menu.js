@@ -14,6 +14,9 @@ export function attachMenu(button, panel) {
     button.focus();
   });
   window.addEventListener('hashchange', () => toggle(false));
+  panel.addEventListener('click', (event) => {
+    if (event.target.closest('a')) toggle(false); // already on that page, so the hash stays put
+  });
 
   for (const input of panel.querySelectorAll('[name=theme]')) {
     input.checked = input.value === window.theme.get();
