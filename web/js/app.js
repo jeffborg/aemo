@@ -24,15 +24,16 @@ import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { attachMenu } from './menu.js';
 import { loadNotices } from './notices.js';
+import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
 import { attachMapZoom, attachTextZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], stations: ['supply', 'Supply'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
@@ -46,7 +47,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE, station: '', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -206,13 +207,15 @@ function drawMap() {
 }
 
 function backLink() {
-  const [view, name] = state.view === 'prices' ? ['prices', 'All prices'] : (PARENTS[state.view] ?? []);
+  let [view, name] = PARENTS[state.view] ?? [];
+  if (state.view === 'prices') [view, name] = ['prices', 'All prices'];
+  if (state.station) [view, name] = [`stations/${state.region}`, 'All stations'];
   return view ? `<a class="back" href="#${view}">‹ ${name}</a>` : '';
 }
 
 /** Tabs, heading and chart holder shared by the chart views. Kept across refreshes. */
 function chartPage(title, controls = '') {
-  const key = [state.view, activeRegion(), state.chart, state.market, viewDay()].join('/');
+  const key = [state.view, activeRegion(), state.chart, state.station, state.market, viewDay()].join('/');
   if (main.dataset.key !== key) {
     main.dataset.key = key;
     main.innerHTML = `${backLink()}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
@@ -556,7 +559,96 @@ async function renderSupply(isCurrent) {
     </table>
     <p class="note">Metered output of registered units, plus AEMO's rooftop solar estimate${
       rooftopTime ? ` (latest ${formatTime(rooftopTime)})` : ''
-    }.</p>`;
+    }.</p>
+    <p class="more"><a class="button" href="#stations/${region}">${icon('bolt')} Station output</a></p>`;
+}
+
+let stations = []; // the latest reading of each, once loaded
+
+const fuelNames = Object.fromEntries(FUELS);
+const about = ({ region, fuels, maximum }) =>
+  `${regionName(region)} · ${fuels.map((fuel) => fuelNames[fuel]).join(', ')}${maximum ? ` · ${mw(maximum)} maximum` : ''}`;
+
+function drawStations() {
+  const words = state.search.toLowerCase().split(/\s+/);
+  const found = stations.filter(
+    ({ name, region, fuels, units }) =>
+      (state.region === 'NEM' || region === state.region) &&
+      (!state.fuel || fuels.includes(state.fuel)) &&
+      words.every((word) => `${name} ${units.map((unit) => unit.duid).join(' ')}`.toLowerCase().includes(word)),
+  );
+  setHtml(
+    $('.stations'),
+    found
+      .map(
+        (station) => `<a class="card" href="#stations/${state.region}/${encodeURIComponent(station.name)}">
+          <i style="background:var(--${station.fuels[0]})"></i><span>${escapeHtml(station.name)}<small>${about(station)}</small></span><b>${mw(station.output)}</b></a>`,
+      )
+      .join('') || '<p class="loading">No stations match</p>',
+  );
+}
+
+async function renderStations(isCurrent) {
+  if (state.station) return renderStation(isCurrent);
+  if (!$('.stations')) {
+    main.innerHTML = `${backLink()}
+      <div class="controls">
+        <label><input type="search" placeholder="Search stations" aria-label="Search stations"></label>
+        <label>Fuel <select><option value="">All</option>${FUELS.filter(([fuel]) => fuel !== 'rooftop')
+          .map(([fuel, name]) => `<option value="${fuel}">${name}</option>`)
+          .join('')}</select></label>
+      </div>
+      <p class="updated">Loading…</p><div class="stations"></div>`;
+    const [search, fuel] = [$('[type=search]'), $('select')];
+    search.value = state.search;
+    fuel.value = state.fuel;
+    search.addEventListener('input', () => {
+      state.search = search.value.trim();
+      drawStations();
+    });
+    fuel.addEventListener('change', () => {
+      state.fuel = fuel.value;
+      drawStations();
+    });
+  }
+  if (stations.length) drawStations();
+  const latest = await loadStations();
+  if (!isCurrent()) return;
+  stations = latest.stations;
+  updated(`Output at ${formatDateTime(latest.time)}, highest first`);
+  drawStations();
+}
+
+async function renderStation(isCurrent) {
+  chartPage(state.station);
+  const latest = await loadStations();
+  if (!isCurrent()) return;
+  stations = latest.stations;
+  const station = stations.find(({ name }) => name === state.station);
+  if (!station) return updated('No output reported for this station');
+  const { points, value } = await loadStationHistory(station, (count, total) => {
+    if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} readings…`);
+  });
+  if (!isCurrent()) return;
+  updated(about(station));
+  drawChart($('.chart'), {
+    label: `${station.name} output`,
+    start: latest.time - DAY,
+    end: latest.time,
+    zoom: state.zoom,
+    onZoom,
+    format: mw,
+    series: [{ id: 'output', name: 'Output', color: `var(--${station.fuels[0]})`, points }],
+  });
+  $('.extra').innerHTML = `<table>
+      <thead><tr><th>Unit</th><th>Output</th><th>Maximum</th></tr></thead>
+      <tbody>${station.units
+        .map((unit) => `<tr><th><i style="background:var(--${unit.fuel})"></i>${escapeHtml(unit.duid)}</th><td>${mw(unit.output)}</td><td>${unit.maximum ? mw(unit.maximum) : '–'}</td></tr>`)
+        .join('')}
+      <tr class="total"><th>Total</th><td>${mw(station.output)}</td><td>${mw(station.maximum)}</td></tr>
+      <tr><th>Energy value, last 24 hours</th><td>${shortDollars(value)}</td><td></td></tr></tbody>
+    </table>
+    <p class="note">Output at ${formatDateTime(latest.time)}. Energy value is the output times the regional price every 5 minutes. It leaves out losses, contracts, FCAS and running costs, so it isn't what the station earned.</p>`;
 }
 
 async function renderSummary(isCurrent) {
@@ -710,7 +802,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations };
 
 const problems = {};
 
@@ -752,7 +844,7 @@ async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
   $('h1').textContent = TITLES[state.view];
-  $('#tabs').hidden = ['home', 'notices'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices'].includes(state.view) || (state.view === 'prices' && !state.chart);
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === `#${PARENTS[state.view]?.[0] ?? state.view}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -774,9 +866,10 @@ async function render() {
 function navigate() {
   const [view, region, chart, market] = location.hash.slice(1).split('/');
   const next = VIEWS[view] ? view : 'home';
+  const nextStation = next === 'stations' && chart ? decodeURIComponent(chart) : '';
   // Prices start with an overview, and picking a region there opens a chart
   const nextChart = next === 'prices' && TABS.includes(region) ? (CHARTS[chart] ? chart : 'price') : '';
-  if (next !== state.view || nextChart !== state.chart || !main.childElementCount) {
+  if (next !== state.view || nextChart !== state.chart || nextStation !== state.station || !main.childElementCount) {
     state.day = null;
     state.zoom = null;
     state.shown.clear();
@@ -787,6 +880,7 @@ function navigate() {
   }
   state.view = next;
   state.chart = nextChart;
+  state.station = nextStation;
   if (MARKETS.some(([id]) => id === market)) state.market = market;
   else if (nextChart) state.market = 'ENERGY';
   if (TABS.includes(region)) state.region = region;

@@ -120,11 +120,11 @@ async function listSpan(folder, prefix, from, to, step) {
 }
 
 /** Read many files, tolerating gaps; only fails if nothing could be read. */
-async function readAll(folder, names, wanted, onProgress) {
+async function readAll(folder, names, wanted, onProgress, reduce) {
   let count = 0;
   const results = await Promise.allSettled(
     names.map(async (name) => {
-      const tables = await readReport(folder, name, wanted);
+      const tables = await readReport(folder, name, wanted, reduce);
       onProgress?.(++count, names.length);
       return tables;
     }),
@@ -346,7 +346,7 @@ export const FUELS = [
 ];
 
 let units;
-const loadUnits = () => (units ??= fetch('units.json').then((r) => r.json()));
+export const loadUnits = () => (units ??= fetch('units.json').then((r) => r.json()));
 
 export function generationByFuel(rows, unitMap, region) {
   const totals = Object.fromEntries(FUELS.map(([fuel]) => [fuel, 0]));
@@ -359,6 +359,20 @@ export function generationByFuel(rows, unitMap, region) {
     else if (fuel === 'battery') totals.charging -= value;
   }
   return totals;
+}
+
+/** One SCADA report as { time, output: Map of unit to MW }. */
+export function outputs(tables) {
+  const rows = tables['DISPATCH.UNIT_SCADA'];
+  return { time: parseTime(rows[0].SETTLEMENTDATE), output: new Map(rows.map((row) => [row.DUID, +row.SCADAVALUE])) };
+}
+
+/** Every unit's output each five minutes for the last 24 hours. */
+export async function loadOutputs(onProgress) {
+  const to = currentInterval();
+  const names = await listSpan('Dispatch_SCADA', 'DISPATCHSCADA_', to - DAY, to, 5 * MINUTE);
+  const readings = await readAll('Dispatch_SCADA', names, ['DISPATCH.UNIT_SCADA'], onProgress, outputs);
+  return readings.sort((a, b) => a.time - b.time);
 }
 
 /** Half hourly snapshots of generation by fuel, ending with the latest 5 minute reading. */
