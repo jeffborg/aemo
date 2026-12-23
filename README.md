@@ -8,7 +8,7 @@ Live site: https://jeffborg.github.io/aemo/
 
 `web/` is a static site with no build step. The browser fetches reports from [AEMO NEMWeb](https://nemweb.com.au/Reports/CURRENT/) through [nemweb-proxy](https://github.com/jeffborg/nemweb-proxy), then unzips and parses them itself. GitHub Actions only runs when the code changes.
 
-The current 5 minute price takes a faster route (`web/js/live.js`): from the moment a new price is due, the browser asks both AEMO's dashboard (the proxy's `/live`) and NEMWeb every 3 seconds, and shows whichever answers first. Everything else refreshes every 2 minutes.
+The current 5 minute price takes a faster route (`web/js/live.js`): from the moment a new price is due, the browser asks both AEMO's dashboard (the proxy's `/live`) and NEMWeb every 3 seconds, and shows whichever answers first. Demand, wind, solar and cumulative prices only come from NEMWeb, so the map dims the previous figures until they arrive. Everything else refreshes every 2 minutes.
 
 | View | NEMWeb reports |
 |------|----------------|
@@ -16,7 +16,9 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Home | `P5_Reports`, `Operational_Demand/FORECAST_HH` |
 | Demand | `Operational_Demand/ACTUAL_HH`, `Operational_Demand/FORECAST_HH` |
 | Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
-| Prices | `TradingIS_Reports`, `P5_Reports`, `PredispatchIS_Reports` |
+| Prices | `DispatchIS_Reports`, `TradingIS_Reports`, `P5_Reports`, `PredispatchIS_Reports`, `Public_Prices` |
+
+The 24 hour and 4 week averages use whole trading days (04:00 to 04:00) from `Public_Prices`. Energy is weighted by demand; FCAS markets are a plain average. The first visit downloads about 7 MB for the 4 weeks, then each day's totals are kept on the device.
 
 All times are NEM time (AEST, no daylight saving).
 

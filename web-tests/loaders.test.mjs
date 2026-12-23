@@ -21,7 +21,7 @@ before(() => {
 test('dispatch is the latest interval', async () => {
   const { time, regions } = await data.loadDispatch();
   assert.equal(time, TODAY + 17 * HOUR + 10 * MINUTE);
-  assert.equal(regions.SA1.price, -7.01);
+  assert.equal(regions.SA1.prices.ENERGY, -7.01);
 });
 
 test('hour ahead prices reach 55 minutes past the first interval', async () => {
@@ -36,6 +36,26 @@ test('price history covers one day, with midnight closing it', async () => {
   assert.equal(yesterday[0][0], TODAY - DAY + 5 * MINUTE);
   assert.equal(yesterday.at(-1)[0], TODAY);
   assert.equal((await data.loadPriceHistory(TODAY)).NSW1.at(-1)[0], TODAY + 17 * HOUR + 5 * MINUTE);
+});
+
+test('other markets are read from the same reports', async () => {
+  const last = (points) => points.SA1.at(-1)[1];
+  assert.equal(last(await data.loadPriceHistory(TODAY, 'RAISEREG')), 12.5);
+  assert.equal(last(await data.loadHourAhead('RAISE1SEC')), 2);
+  assert.equal(last(await data.loadPredispatch('LOWER5MIN')), 2);
+});
+
+test('cumulative prices cover yesterday and today', async () => {
+  const points = (await data.loadCumulative(TODAY, 'ENERGY')).SA1;
+  assert.deepEqual(points.at(-1), [TODAY + 17 * HOUR, 1070000]);
+});
+
+test('daily prices are the latest trading days, ending at 04:00', async () => {
+  const days = await data.loadDailyPrices();
+  assert.equal(days.length, 28);
+  assert.equal(days.at(-1).time, TODAY + 4 * HOUR);
+  assert.equal(data.averagePrice(days.slice(0, -1), 'SA1', 'ENERGY'), 175);
+  assert.equal(data.averagePrice(await data.loadDailyPrices(1), 'SA1', 'ENERGY'), 275);
 });
 
 test('actual demand adds up the regions', async () => {

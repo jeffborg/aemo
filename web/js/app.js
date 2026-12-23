@@ -1,6 +1,11 @@
 import {
+  AVERAGE_DAYS,
   FUELS,
+  MARKETS,
   REGIONS,
+  averagePrice,
+  loadCumulative,
+  loadDailyPrices,
   loadDemandActual,
   loadDemandDayAhead,
   loadDemandLead,
@@ -12,7 +17,7 @@ import {
   regionName,
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
-import { loadLive, nextPoll } from './live.js';
+import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { attachMenu } from './menu.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
@@ -24,20 +29,26 @@ const TABS = ['NEM', ...REGIONS];
 const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview' };
 // How many days back each report folder goes
 const HISTORY_DAYS = { demand: 58, prices: 13 };
+// What the prices view can chart, once a region is picked
+const CHARTS = { price: renderPriceChart, cumulative: renderCumulative, average: renderAverages };
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', day: null, shown: new Set(), clipSpikes: false, zoom: null };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
-const mwParts = (value) => `${Math.round(value).toLocaleString('en-AU')}<small>MW</small>`;
+const mwParts = (value) => (value === undefined ? '–' : `${Math.round(value).toLocaleString('en-AU')}<small>MW</small>`);
 const dollars = (value) =>
   `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const axisDollars = (value) =>
   Number.isInteger(value) ? `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-AU')}` : dollars(value);
+/** "$1.07M" */
+const shortDollars = (value) =>
+  `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-AU', { notation: 'compact', maximumSignificantDigits: 3 })}`;
+const marketName = () => Object.fromEntries(MARKETS)[state.market];
 const icon = (name) => `<svg class="icon ${name}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const CLIP = [-200, 600];
 const viewDay = () => state.day ?? startOfDay(nemNow());
@@ -48,7 +59,7 @@ const LINKS = {
   'NSW1-QLD1': { x: 63, y: 32.5, arrows: ['up', 'down'] },
   'N-Q-MNSP1': { x: 86, y: 32.5, arrows: ['up', 'down'] },
   'NSW1-SA1': { x: 48, y: 47, arrows: ['left', 'right'] },
-  'VIC1-NSW1': { x: 71, y: 62.5, arrows: ['up', 'down'] },
+  'VIC1-NSW1': { x: 66, y: 61.5, arrows: ['up', 'down'] },
   'V-S-MNSP1': { x: 41, y: 63.5, arrows: ['left', 'right'] },
   'V-SA': { x: 41, y: 71.5, arrows: ['left', 'right'] },
   'T-V-MNSP1': { x: 65, y: 81.5, arrows: ['up', 'down'] },
@@ -66,21 +77,32 @@ const at = ({ x, y }) => `left:${x}%;top:${y}%`;
 
 let live = null; // the latest dispatch, once loaded
 
+const written = new WeakMap();
+
+/** Replace what's inside an element only if it changed, so taps in progress aren't lost. */
+function setHtml(node, html) {
+  if (written.get(node) === html) return;
+  written.set(node, html);
+  node.innerHTML = html;
+}
+
 function drawTabs() {
   for (const button of document.querySelectorAll('#tabs button')) {
-    const price = live?.regions[button.value]?.price;
+    const price = live?.regions[button.value]?.prices.ENERGY;
     $('small', button).textContent = live ? (price === undefined ? formatTime(live.time) : dollars(price)) : '';
   }
 }
 
-function regionCard(id, data) {
-  return `<section class="card region" style="${at(CARDS[id])}">
+function regionCard(id, data, old) {
+  const detail = (name, label, value) => `<p${old ? ' class="old"' : ''}>${icon(name)}<span class="sr">${label}</span>${mwParts(value)}</p>`;
+  return `<a class="card region" href="#prices/${id}" style="${at(CARDS[id])}">
     <h2>${regionName(id)}</h2>
-    <p>${icon('price')}<span class="sr">Price</span>${dollars(data.price)}</p>
-    <p>${icon('demand')}<span class="sr">Demand</span>${mwParts(data.demand)}</p>
+    <p>${icon('price')}<span class="sr">Price</span>${dollars(data.prices.ENERGY)}</p>
+    ${detail('demand', 'Demand', data.demand)}
     <p>${icon('bolt')}<span class="sr">Scheduled generation</span>${mwParts(data.scheduled)}</p>
-    <p>${icon('renew')}<span class="sr">Wind and solar</span>${mwParts(data.semiScheduled)}</p>
-  </section>`;
+    ${detail('wind', 'Wind', data.wind)}
+    ${detail('solar', 'Solar', data.solar)}
+  </a>`;
 }
 
 function linkCard(id, { flow, atLimit }) {
@@ -93,8 +115,11 @@ function linkCard(id, { flow, atLimit }) {
   </div>`;
 }
 
-const tiles = (content) =>
-  `<div class="tiles">${REGIONS.map((id) => `<div class="card"><h3>${regionName(id)}</h3>${content(id)}</div>`).join('')}</div>`;
+/** A card for each region, opening the chart at `link`. */
+const tiles = (link, content) =>
+  `<div class="tiles">${REGIONS.map((id) => `<a class="card" href="#${link(id)}"><h3>${regionName(id)}</h3>${content(id)}</a>`).join('')}</div>`;
+
+const average = (values) => values.reduce((a, b) => a + b, 0) / values.length;
 
 async function renderHome(isCurrent) {
   if (!$('.map')) {
@@ -116,44 +141,60 @@ async function renderHome(isCurrent) {
   const [ahead, peak] = await Promise.allSettled([loadHourAhead(), loadPeakDemand()]);
   if (!isCurrent()) return;
   const missing = '<p>Unavailable</p>';
-  $('.outlook').innerHTML = `<h2>Outlook</h2>
+  const minor = (label, value) => `<p class="minor"><span class="sr">${label}</span>${dollars(value)}</p>`;
+  setHtml(
+    $('.outlook'),
+    `<h2>Outlook</h2>
     <h3>${icon('price')} Hour-ahead prices</h3>
-    ${tiles((id) => {
-      const point = ahead.value?.[id].at(-1);
-      return point ? `<p>${dollars(point[1])}</p><small>${when(point[0])}</small>` : missing;
-    })}
+    ${tiles(
+      (id) => `prices/${id}`,
+      (id) => {
+        const prices = ahead.value?.[id].map((point) => point[1]);
+        if (!prices?.length) return missing;
+        return `${minor('High', Math.max(...prices))}<p><span class="sr">Average</span>${dollars(average(prices))}</p>${minor('Low', Math.min(...prices))}`;
+      },
+    )}
+    <p class="as-at">High, average and low of the next hour's 5 minute forecasts</p>
     <h3>${icon('demand')} Forecast peak demand, next 24 hours</h3>
-    ${tiles((id) => {
-      const point = peak.value?.[id];
-      return point ? `<p>${mwParts(point[1])}</p><small>${when(point[0])}</small>` : missing;
-    })}`;
+    ${tiles(
+      (id) => `demand/${id}`,
+      (id) => {
+        const point = peak.value?.[id];
+        return point ? `<p>${mwParts(point[1])}</p><small>${when(point[0])}</small>` : missing;
+      },
+    )}`,
+  );
 }
 
 function drawMap() {
   if (!live || !$('.overlay')) return;
-  const { time, regions, links } = live;
+  const { time, detailTime, regions, links } = live;
   const stale = nemNow() - time > 15 * MINUTE;
-  $('.overlay').innerHTML = `<section class="key-card">
+  setHtml(
+    $('.overlay'),
+    `<section class="key-card">
       <h2>Dispatch overview</h2>
       <p>Dispatch interval:<br><b>${formatDateTime(time)}</b>${stale ? '<br><b>Data is running late</b>' : ''}</p>
       <ul>
         <li>${icon('price')} Price ($/MWh)</li>
-        <li>${icon('demand')} Demand</li>
+        <li>${icon('demand')} Demand &amp; NS gen</li>
         <li>${icon('bolt')} Sched generation</li>
-        <li>${icon('renew')} SS wind &amp; solar</li>
+        <li>${icon('wind')} Semi-sched wind</li>
+        <li>${icon('solar')} Semi-sched solar</li>
         <li class="limit"><svg class="icon"><use href="#i-arrow"/></svg> Flow at limit</li>
       </ul>
     </section>
-    ${REGIONS.map((id) => regionCard(id, regions[id])).join('')}
-    ${Object.entries(links).map(([id, link]) => linkCard(id, link)).join('')}`;
+    ${REGIONS.map((id) => regionCard(id, regions[id], detailTime !== time)).join('')}
+    ${Object.entries(links).map(([id, link]) => linkCard(id, link)).join('')}`,
+  );
 }
 
 /** Tabs, heading and chart holder shared by the chart views. Kept across refreshes. */
 function chartPage(title, controls = '') {
-  const key = `${state.view}/${state.region}/${viewDay()}`;
+  const key = [state.view, state.region, state.chart, state.market, viewDay()].join('/');
   if (main.dataset.key !== key) {
     main.dataset.key = key;
-    main.innerHTML = `<h2 class="chart-title"></h2><p class="updated">Loading…</p>
+    main.innerHTML = `${state.view === 'prices' ? '<a class="back" href="#prices">‹ All prices</a>' : ''}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
       <div class="chart"></div>${controls}<div class="extra"></div>`;
     $('#clip')?.addEventListener('change', (event) => {
       state.clipSpikes = event.target.checked;
@@ -227,48 +268,195 @@ async function renderDemand(isCurrent) {
 const noForecast = Object.fromEntries(REGIONS.map((id) => [id, []]));
 const REGION_COLORS = { QLD1: 'var(--blue)', NSW1: 'var(--orange)', VIC1: 'var(--aqua)', SA1: 'var(--yellow)', TAS1: 'var(--magenta)' };
 
-async function renderPrices(isCurrent) {
-  const { region, shown } = state;
+/** A line per region, or just the chosen one. */
+function regionSeries(points) {
+  return (state.region === 'NEM' ? REGIONS : [state.region]).map((id) => ({
+    id: `-${id}`,
+    name: regionName(id),
+    color: REGION_COLORS[id],
+    points: points[id],
+    hidden: state.shown.has(`-${id}`),
+  }));
+}
+
+const PARTS = ['current', 'cumulative', 'day', 'weeks', 'outlook'];
+const priceLink = (chart) => (id) => `prices/${id}/${chart}/${state.market}`;
+
+/** One block of the prices overview. `content` makes each region's tile. */
+function drawPart(part, { title, basis, chart, content, asAt }) {
+  setHtml(
+    $(`[data-part=${part}]`),
+    `<h3>${title}</h3>${basis ? `<p class="basis">${basis}</p>` : ''}
+    ${tiles(priceLink(chart), content)}
+    <p class="as-at">${asAt}</p>`,
+  );
+}
+
+/** The parts that follow the live dispatch. */
+function drawLivePrices() {
+  if (!$('[data-part]')) return;
+  const { market } = state;
+  drawPart('current', {
+    title: `Current ${marketName()} price`,
+    chart: 'price',
+    content: (id) => `<p>${live ? dollars(live.regions[id].prices[market]) : '…'}</p>`,
+    asAt: live ? `Dispatch interval: ${formatDateTime(live.time)}` : 'Loading…',
+  });
+  drawPart('cumulative', {
+    title: `Current cumulative price – ${marketName()}`,
+    basis: 'Last seven days',
+    chart: 'cumulative',
+    content: (id) => `<p>${live?.detailTime ? shortDollars(live.regions[id].cumulative[market]) : '…'}</p>`,
+    asAt: live?.detailTime ? `Last updated: ${formatDateTime(live.detailTime)}` : 'Loading…',
+  });
+}
+
+/** A small line with the $0 level marked. */
+function sparkline(points, color) {
+  const values = points.map((p) => p[1]);
+  const [low, high] = [Math.min(0, ...values), Math.max(1, ...values)];
+  const [start, end] = [points[0][0], points.at(-1)[0]];
+  const y = (value) => (50 - ((value - low) / (high - low)) * 46).toFixed(1);
+  const line = points.map(([t, v], i) => `${i ? 'L' : 'M'}${(((t - start) / (end - start || 1)) * 100).toFixed(1)} ${y(v)}`).join('');
+  return `<svg class="spark" viewBox="0 0 100 54" preserveAspectRatio="none" role="img" aria-label="Forecast between ${dollars(Math.min(...values))} and ${dollars(Math.max(...values))}">
+    <path class="axis" d="M0 ${y(0)}H100"/><path d="${line}" stroke="${color}"/></svg>`;
+}
+
+/** Forecast prices for a region: the hour ahead run is finer, so it takes the first hour. */
+function joinForecasts(near, far, from) {
+  const first = near.filter(([t]) => t > from);
+  return [first, far.filter(([t]) => t > (first.at(-1)?.[0] ?? from))];
+}
+
+async function renderPriceOverview(isCurrent) {
+  const { market } = state;
+  if (main.dataset.key !== 'overview') {
+    main.dataset.key = 'overview';
+    main.innerHTML = `<div class="controls"><label>Market <select>${MARKETS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label></div>
+      ${PARTS.map((part) => `<section class="outlook" data-part="${part}"></section>`).join('')}`;
+    $('select').addEventListener('change', (event) => {
+      state.market = event.target.value;
+      render();
+    });
+  }
+  $('select').value = market;
+  drawLivePrices();
+
+  // Each part appears as soon as it can, and one failing leaves the others alone
+  const fill = async (part, details, load) => {
+    if ($(`[data-part=${part}] h3`)?.textContent !== details.title) {
+      drawPart(part, { ...details, content: () => '<p>…</p>', asAt: 'Loading…' });
+    }
+    try {
+      const loaded = await load();
+      if (isCurrent()) drawPart(part, { ...details, ...loaded });
+    } catch (error) {
+      console.error(error);
+      if (isCurrent()) drawPart(part, { ...details, content: () => '<p>–</p>', asAt: 'Unavailable just now' });
+    }
+  };
+  const basis = market === 'ENERGY' ? 'Volume weighted average' : 'Average over time';
+  const averages = async (count) => {
+    const days = await loadDailyPrices(count);
+    return {
+      content: (id) => `<p>${dollars(averagePrice(days, id, market))}</p>`,
+      asAt: `${days.length === 1 ? 'Trading day' : `${days.length} trading days`} to ${formatDateTime(days.at(-1).time)}`,
+    };
+  };
+  await Promise.all([
+    fill('day', { title: `24 hours average ${marketName()} price`, basis, chart: 'average' }, () => averages(1)),
+    fill('weeks', { title: `4 weeks average ${marketName()} price`, basis, chart: 'average' }, () => averages(AVERAGE_DAYS)),
+    fill('outlook', { title: `${marketName()} price outlook`, chart: 'price' }, async () => {
+      const [near, far] = await Promise.all([loadHourAhead(market), loadPredispatch(market)]);
+      const points = (id) => joinForecasts(near[id], far[id], 0).flat();
+      return {
+        content: (id) => sparkline(points(id), REGION_COLORS[id]),
+        asAt: `Forecast from ${when(points(REGIONS[0])[0][0])} to ${when(points(REGIONS[0]).at(-1)[0])}. The flat line is $0.`,
+      };
+    }),
+  ]);
+}
+
+async function renderCumulative(isCurrent) {
+  const today = startOfDay(nemNow());
+  chartPage(`${scope()} cumulative ${marketName()} price ($)`);
+  const points = await loadCumulative(today, state.market);
+  if (!isCurrent()) return;
+  if (live?.detailTime) {
+    for (const id of REGIONS) {
+      if (live.detailTime > (points[id].at(-1)?.[0] ?? 0)) points[id].push([live.detailTime, live.regions[id].cumulative[state.market]]);
+    }
+  }
+  const last = points[REGIONS[0]].at(-1)?.[0];
+  updated(last ? `Last updated ${formatDateTime(last)}` : 'Nothing published yet');
+  drawChart($('.chart'), {
+    label: `${scope()} cumulative price`,
+    start: today - DAY,
+    end: today + DAY,
+    now: nemNow(),
+    zoom: state.zoom,
+    onZoom,
+    format: axisDollars,
+    series: regionSeries(points),
+    onToggle: toggle,
+  });
+  $('.extra').innerHTML = '<p class="note">The sum of the last seven days of 5 minute prices, before any price cap was applied. AEMO caps prices when it passes a set threshold.</p>';
+}
+
+async function renderAverages(isCurrent) {
+  const { market } = state;
+  chartPage(`${scope()} daily average ${marketName()} price ($/MWh)`);
+  const days = await loadDailyPrices();
+  if (!isCurrent()) return;
+  updated(`${days.length} trading days to ${formatDateTime(days.at(-1).time)}`);
+  drawChart($('.chart'), {
+    label: `${scope()} daily average price`,
+    start: days[0].time - DAY / 2,
+    end: days.at(-1).time + DAY / 2,
+    zoom: state.zoom,
+    onZoom,
+    format: axisDollars,
+    series: regionSeries(Object.fromEntries(REGIONS.map((id) => [id, days.map((day) => [day.time, averagePrice([day], id, market)])]))),
+    onToggle: toggle,
+  });
+  $('.extra').innerHTML = `<p class="note">Each point covers the 24 hours before it, as trading days end at 04:00.${
+    market === 'ENERGY' ? ' Prices are weighted by demand.' : ''
+  }</p>`;
+}
+
+const renderPrices = (isCurrent) => (CHARTS[state.chart] ?? renderPriceOverview)(isCurrent);
+
+async function renderPriceChart(isCurrent) {
+  const { region, shown, market } = state;
   const day = viewDay();
   const today = !state.day;
   chartPage(
-    `${scope()} spot price${region === 'NEM' ? 's by region' : ''} ($/MWh)`,
+    `${scope()} ${marketName()} price${region === 'NEM' ? 's by region' : ''} ($/MWh)`,
     dayPicker(`<label><input type="checkbox" id="clip"${state.clipSpikes ? ' checked' : ''}> Trim to ${axisDollars(CLIP[0])} – ${axisDollars(CLIP[1])}</label>`),
   );
   const [history, ahead, predispatch] = await Promise.all([
-    loadPriceHistory(day, (count, total) => {
+    loadPriceHistory(day, market, (count, total) => {
       if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
     }),
     // Forecasts are extra: show the actual prices even if these can't be had
-    today ? loadHourAhead().catch(() => noForecast) : null,
-    today ? loadPredispatch().catch(() => noForecast) : null,
+    today ? loadHourAhead(market).catch(() => noForecast) : null,
+    today ? loadPredispatch(market).catch(() => noForecast) : null,
   ]);
   if (!isCurrent()) return;
   // The live price arrives minutes before the trading report
   if (today && live && startOfDay(live.time - 1) === day) {
     for (const id of REGIONS) {
-      if (live.time > (history[id].at(-1)?.[0] ?? 0)) history[id].push([live.time, live.regions[id].price]);
+      if (live.time > (history[id].at(-1)?.[0] ?? 0)) history[id].push([live.time, live.regions[id].prices[market]]);
     }
   }
 
   const last = history[REGIONS[0]].at(-1)?.[0] ?? day;
   updated(last > day ? `Actual prices to ${formatDateTime(last)}` : 'No prices published yet');
-  const after = (points, time) => points.filter(([t]) => t > time);
-  // The hour ahead run is newer and finer than predispatch, so it takes the first hour
-  const forecast = (id) => {
-    const near = after(ahead[id], last);
-    return [near, after(predispatch[id], near.at(-1)?.[0] ?? last)];
-  };
+  const forecast = (id) => joinForecasts(ahead[id], predispatch[id], last);
   const hidden = (id) => shown.has(`-${id}`);
   let series;
   if (region === 'NEM') {
-    series = REGIONS.map((id) => ({
-      id: `-${id}`,
-      name: regionName(id),
-      color: REGION_COLORS[id],
-      points: today ? [...history[id], ...forecast(id).flat()] : history[id],
-      hidden: hidden(id),
-    }));
+    series = regionSeries(today ? Object.fromEntries(REGIONS.map((id) => [id, [...history[id], ...forecast(id).flat()]])) : history);
   } else {
     series = [{ id: '-actual', name: 'Actual', color: 'var(--red)', points: history[region], hidden: hidden('actual') }];
     if (today) {
@@ -282,7 +470,7 @@ async function renderPrices(isCurrent) {
   }
   const end = Math.max(day + DAY, ...(today ? predispatch[REGIONS[0]].map((p) => p[0]) : []));
   drawChart($('.chart'), {
-    label: `${scope()} spot price`,
+    label: `${scope()} ${marketName()} price`,
     start: day,
     end,
     now: nemNow(),
@@ -297,8 +485,7 @@ async function renderPrices(isCurrent) {
   const stats = (id) => {
     const prices = history[id].map((p) => p[1]);
     if (!prices.length) return '<td>–</td><td>–</td><td>–</td><td>–</td>';
-    const average = prices.reduce((a, b) => a + b, 0) / prices.length;
-    return [prices.at(-1), average, Math.min(...prices), Math.max(...prices)].map((v) => `<td>${dollars(v)}</td>`).join('');
+    return [prices.at(-1), average(prices), Math.min(...prices), Math.max(...prices)].map((v) => `<td>${dollars(v)}</td>`).join('');
   };
   $('.extra').innerHTML = `<div class="scroller"><table>
       <thead><tr><th>Region</th><th>${today ? 'Latest' : 'Last'}</th><th>Average</th><th>Low</th><th>High</th></tr></thead>
@@ -369,14 +556,17 @@ async function pollLive() {
   clearTimeout(liveTimer);
   let delay = 5000;
   try {
-    const latest = await loadLive(live?.time);
-    showProblem('live', null);
-    if (latest.time > (live?.time ?? 0)) {
-      live = latest;
+    await askLive(live, (found) => {
+      const before = live;
+      live = combine(live, found);
+      showProblem('live', null);
+      if (live === before) return;
       drawTabs();
-      if (state.view === 'prices' && !busy()) render();
-    }
-    delay = nextPoll(live.time, nemNow());
+      drawMap();
+      drawLivePrices();
+      if (live.time !== before?.time && state.view === 'prices' && state.chart === 'price' && !busy()) render();
+    });
+    delay = nextPoll(live, nemNow());
   } catch (error) {
     console.error(error);
     showProblem('live', error);
@@ -390,7 +580,7 @@ async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
   $('h1').textContent = TITLES[state.view];
-  $('#tabs').hidden = state.view === 'home';
+  $('#tabs').hidden = state.view === 'home' || (state.view === 'prices' && !state.chart);
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === `#${state.view}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -409,9 +599,11 @@ async function render() {
 }
 
 function navigate() {
-  const [view, region] = location.hash.slice(1).split('/');
+  const [view, region, chart, market] = location.hash.slice(1).split('/');
   const next = VIEWS[view] ? view : 'home';
-  if (next !== state.view || !main.childElementCount) {
+  // Prices start with an overview, and picking a region there opens a chart
+  const nextChart = next === 'prices' && TABS.includes(region) ? (CHARTS[chart] ? chart : 'price') : '';
+  if (next !== state.view || nextChart !== state.chart || !main.childElementCount) {
     state.day = null;
     state.zoom = null;
     state.shown.clear();
@@ -420,6 +612,9 @@ function navigate() {
     main.innerHTML = '<p class="loading">Loading…</p>';
   }
   state.view = next;
+  state.chart = nextChart;
+  if (MARKETS.some(([id]) => id === market)) state.market = market;
+  else if (nextChart) state.market = 'ENERGY';
   if (TABS.includes(region)) state.region = region;
   render();
 }
@@ -427,7 +622,8 @@ function navigate() {
 $('#tabs').innerHTML = TABS.map((id) => `<button type="button" value="${id}">${id === 'NEM' ? id : regionName(id)}<small></small></button>`).join('');
 $('#tabs').addEventListener('click', (event) => {
   const button = event.target.closest('button'); // the tap may land on the price inside it
-  if (button) location.hash = `${state.view}/${button.value}`;
+  if (!button) return;
+  location.hash = [state.view, button.value, ...(state.chart ? [state.chart, state.market] : [])].join('/');
 });
 
 // Don't redraw underneath someone reading a tooltip or table

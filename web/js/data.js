@@ -5,6 +5,24 @@ import { DAY, HOUR, MINUTE, dayStamp, nemNow, parseTime, stamp } from './time.js
 export const REGIONS = ['QLD1', 'NSW1', 'VIC1', 'SA1', 'TAS1'];
 export const regionName = (id) => id.replace(/1$/, '');
 
+// Energy, then the frequency control (FCAS) markets
+export const MARKETS = [
+  ['ENERGY', 'Energy'],
+  ['RAISEREG', 'Raise regulation'],
+  ['RAISE1SEC', 'Raise 1 second'],
+  ['RAISE6SEC', 'Raise 6 seconds'],
+  ['RAISE60SEC', 'Raise 60 seconds'],
+  ['RAISE5MIN', 'Raise 5 minutes'],
+  ['LOWERREG', 'Lower regulation'],
+  ['LOWER1SEC', 'Lower 1 second'],
+  ['LOWER6SEC', 'Lower 6 seconds'],
+  ['LOWER60SEC', 'Lower 60 seconds'],
+  ['LOWER5MIN', 'Lower 5 minutes'],
+];
+const priceColumn = (market) => (market === 'ENERGY' ? 'RRP' : `${market}RRP`);
+const cumulativeColumn = (market) => `CUMUL_PRE_AP_${market.replace('SEC', '')}_PRICE`;
+const perMarket = (value) => Object.fromEntries(MARKETS.map(([market]) => [market, value(market)]));
+
 const DEMAND_ACTUAL = 'Operational_Demand/ACTUAL_HH';
 const DEMAND_FORECAST = 'Operational_Demand/FORECAST_HH';
 
@@ -32,10 +50,12 @@ export function summariseDispatch(tables) {
     const sum = sums[id];
     const semiScheduled = +sum.SEMISCHEDULE_CLEAREDMW;
     regions[id] = {
-      price: +prices[id].RRP,
-      demand: +sum.TOTALDEMAND,
+      prices: perMarket((market) => +prices[id][priceColumn(market)]),
       scheduled: +sum.DISPATCHABLEGENERATION - semiScheduled,
-      semiScheduled,
+      demand: +sum.DEMAND_AND_NONSCHEDGEN,
+      wind: +sum.SS_WIND_CLEAREDMW,
+      solar: +sum.SS_SOLAR_CLEAREDMW,
+      cumulative: perMarket((market) => +prices[id][cumulativeColumn(market)]),
     };
   }
   const links = {};
@@ -43,7 +63,8 @@ export function summariseDispatch(tables) {
     const flow = +row.MWFLOW;
     links[row.INTERCONNECTORID] = { flow, atLimit: isAtLimit(flow, +row.EXPORTLIMIT, +row.IMPORTLIMIT) };
   }
-  return { time: parseTime(tables['DISPATCH.PRICE'][0].SETTLEMENTDATE), regions, links };
+  const time = parseTime(tables['DISPATCH.PRICE'][0].SETTLEMENTDATE);
+  return { time, detailTime: time, regions, links };
 }
 
 export async function loadDispatch() {
@@ -57,15 +78,15 @@ export async function loadDispatch() {
 }
 
 /** {region: [[time, price]]} for the next hour in 5 minute steps. */
-export async function loadHourAhead() {
+export async function loadHourAhead(market = 'ENERGY') {
   const tables = await readLatest('P5_Reports', ['P5MIN.REGIONSOLUTION']);
-  return pointsByRegion(pricingRun(tables['P5MIN.REGIONSOLUTION']), 'INTERVAL_DATETIME', 'RRP');
+  return pointsByRegion(pricingRun(tables['P5MIN.REGIONSOLUTION']), 'INTERVAL_DATETIME', priceColumn(market));
 }
 
 /** {region: [[time, price]]} in 30 minute steps to the end of the next trading day. */
-export async function loadPredispatch() {
+export async function loadPredispatch(market = 'ENERGY') {
   const tables = await readLatest('PredispatchIS_Reports', ['PREDISPATCH.REGION_PRICES']);
-  return pointsByRegion(pricingRun(tables['PREDISPATCH.REGION_PRICES']), 'DATETIME', 'RRP');
+  return pointsByRegion(pricingRun(tables['PREDISPATCH.REGION_PRICES']), 'DATETIME', priceColumn(market));
 }
 
 function pointsByRegion(rows, timeColumn, valueColumn) {
@@ -111,10 +132,77 @@ async function readAll(folder, names, wanted, onProgress) {
 }
 
 /** Actual 5 minute prices for one day. */
-export async function loadPriceHistory(day, onProgress) {
+export async function loadPriceHistory(day, market = 'ENERGY', onProgress) {
   const names = await listDay('TradingIS_Reports', 'TRADINGIS_', day, 5 * MINUTE);
   const reports = await readAll('TradingIS_Reports', names, ['TRADING.PRICE'], onProgress);
-  return pointsByRegion(reports.flatMap((r) => r['TRADING.PRICE']), 'SETTLEMENTDATE', 'RRP');
+  return pointsByRegion(reports.flatMap((r) => r['TRADING.PRICE']), 'SETTLEMENTDATE', priceColumn(market));
+}
+
+/** {region: [[time, $]]} running seven day totals, each half hour since yesterday began. */
+export async function loadCumulative(day, market) {
+  const folder = 'DispatchIS_Reports';
+  const names = await Promise.all([day - DAY, day].map((d) => listDay(folder, 'DISPATCHIS_', d, 30 * MINUTE)));
+  const reports = await readAll(folder, names.flat(), ['DISPATCH.PRICE']);
+  return pointsByRegion(pricingRun(reports.flatMap((r) => r['DISPATCH.PRICE'])), 'SETTLEMENTDATE', cumulativeColumn(market));
+}
+
+/** What a day's averages are worked out from: {region: { intervals, demand, sums }}. */
+export function totalPrices(tables) {
+  const totals = {};
+  for (const row of pricingRun(tables['DREGION.'])) {
+    const total = (totals[row.REGIONID] ??= { intervals: 0, demand: 0, sums: perMarket(() => 0) });
+    total.intervals++;
+    total.demand += +row.TOTALDEMAND;
+    for (const [market] of MARKETS) {
+      total.sums[market] += +row[priceColumn(market)] * (market === 'ENERGY' ? +row.TOTALDEMAND : 1);
+    }
+  }
+  return totals;
+}
+
+/** Average over some days: energy is weighted by demand, FCAS counts each interval equally. */
+export function averagePrice(days, region, market) {
+  const sum = (value) => days.reduce((total, day) => total + value(day.totals[region]), 0);
+  return sum((t) => t.sums[market]) / sum((t) => (market === 'ENERGY' ? t.demand : t.intervals));
+}
+
+export const AVERAGE_DAYS = 28;
+const SAVED_DAYS = 'dailyPrices';
+
+function savedDays() {
+  try {
+    return JSON.parse(localStorage.getItem(SAVED_DAYS)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The latest trading days as [{ time, totals }], where time is the day's end at 04:00.
+ * The files are large but reduce to a few numbers, so those are saved on the device.
+ */
+export async function loadDailyPrices(count = AVERAGE_DAYS) {
+  const files = new Map();
+  for (const name of await listFiles('Public_Prices', { limit: count })) {
+    files.set(name.match(/\d{8}/)[0], name); // a later reissue wins
+  }
+  const saved = savedDays();
+  const read = async ([date, name]) => ({
+    name,
+    time: Date.UTC(date.slice(0, 4), date.slice(4, 6) - 1, date.slice(6)) + 28 * HOUR,
+    totals: saved[name] ?? (await readReport('Public_Prices', name, ['DREGION.'], totalPrices)),
+  });
+  const results = await Promise.allSettled([...files].map(read));
+  const days = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  if (!days.length) throw results[0]?.reason ?? new Error('No daily prices published');
+  if (count === AVERAGE_DAYS) {
+    try {
+      localStorage.setItem(SAVED_DAYS, JSON.stringify(Object.fromEntries(days.map((d) => [d.name, d.totals]))));
+    } catch {
+      // Without storage they are fetched again next time
+    }
+  }
+  return days;
 }
 
 /** Points summed over the selected regions, keeping only times every region reported. */

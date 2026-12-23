@@ -122,6 +122,7 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
   const pointers = new Map(); // id -> [x, y] as fractions of the map
   let view = WHOLE_MAP;
   let origin = null; // where the current gesture began
+  let moved = false;
 
   const place = ({ clientX, clientY }) => {
     const box = root.getBoundingClientRect();
@@ -144,14 +145,23 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
 
   root.addEventListener('pointerdown', (event) => {
     if (event.button || event.target.closest('button')) return;
+    if (!pointers.size) moved = false;
+    else if (moved) root.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, place(event));
-    root.setPointerCapture(event.pointerId);
     origin = gesture();
   });
   root.addEventListener('pointermove', (event) => {
     if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, place(event));
     const { centre, apart } = gesture();
+    if (!moved) {
+      // Leave a tap alone, as it opens whatever is under it
+      const { width, height } = root.getBoundingClientRect();
+      const shift = Math.hypot((centre[0] - origin.centre[0]) * width, (centre[1] - origin.centre[1]) * height);
+      if (shift < 6 && Math.abs(apart - origin.apart) < 6) return;
+      moved = true;
+      for (const id of pointers.keys()) root.setPointerCapture(id);
+    }
     show(zoomMap(origin.view, apart / origin.apart, origin.centre, centre));
   });
   const finish = (event) => {
@@ -159,6 +169,12 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
   };
   root.addEventListener('pointerup', finish);
   root.addEventListener('pointercancel', finish);
+  root.addEventListener('pointerleave', finish);
+  root.addEventListener('dragstart', (event) => event.preventDefault());
+  root.addEventListener('click', (event) => {
+    // The end of a drag isn't a tap. Keyboard clicks have no detail.
+    if (moved && event.detail && !event.target.closest('button')) event.preventDefault();
+  });
   root.addEventListener(
     'wheel',
     (event) => {

@@ -94,13 +94,15 @@ export function unzipStream(body) {
 /**
  * Read the wanted tables ("DISPATCH.PRICE") from an AEMO CSV stream as arrays of
  * row objects. Stops as soon as they have all gone past: the bulk of the dispatch
- * and predispatch reports is constraint data that comes last.
+ * and predispatch reports is constraint data that comes last. Some reports repeat a
+ * table in a newer version, where the first is enough.
  */
 export async function parseReport(stream, wanted) {
   const tables = Object.fromEntries(wanted.map((name) => [name, []]));
   const seen = new Set();
   let columns = null;
   let current = null;
+  let version = null;
   let done = false;
 
   const readLine = (line) => {
@@ -110,10 +112,16 @@ export async function parseReport(stream, wanted) {
     const cells = line.trimEnd().split(',');
     if (kind === 'I') {
       const name = `${cells[1]}.${cells[2]}`;
+      if (seen.has(name) && cells[3] !== version && seen.size === wanted.length) {
+        done = true;
+        return;
+      }
       current = tables[name] ?? null;
       columns = cells;
-      if (current) seen.add(name);
-      else if (seen.size === wanted.length) done = true;
+      if (current) {
+        seen.add(name);
+        version = cells[3];
+      } else if (seen.size === wanted.length) done = true;
       return;
     }
     const row = {};
@@ -142,13 +150,17 @@ export async function parseReport(stream, wanted) {
 
 const reports = new Map();
 
-/** Fetch and parse one published file. Files never change, so results are kept. */
-export function readReport(folder, name, wanted) {
-  const key = `${folder}/${name}`;
+/**
+ * Fetch and parse one published file. Files never change, so results are kept, after
+ * boiling them down with `reduce` if given.
+ */
+export function readReport(folder, name, wanted, reduce = (tables) => tables) {
+  const path = `${folder}/${name}`;
+  const key = `${path} ${wanted}`;
   if (!reports.has(key)) {
     const report = withSlot(async () => {
-      const response = await request(key);
-      return parseReport(unzipStream(response.body), wanted);
+      const response = await request(path);
+      return reduce(await parseReport(unzipStream(response.body), wanted));
     });
     report.catch(() => reports.delete(key));
     reports.set(key, report);

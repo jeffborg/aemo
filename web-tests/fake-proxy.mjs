@@ -13,9 +13,16 @@ const PRICE = { NSW1: 97, QLD1: 93.09, SA1: -7.01, TAS1: 261.58, VIC1: 297.57 };
 const stamp = (t) => new Date(t).toISOString().replace(/\D/g, '').slice(0, 12);
 const quoted = (t) => `"${new Date(t).toISOString().slice(0, 19).replace('T', ' ').replaceAll('-', '/')}"`;
 
-function table(name, columns, rows) {
+// Every FCAS price is $2, apart from raise regulation at $12.50
+const FCAS = ['RAISEREG', 'RAISE1SEC', 'RAISE6SEC', 'RAISE60SEC', 'RAISE5MIN', 'LOWERREG', 'LOWER1SEC', 'LOWER6SEC', 'LOWER60SEC', 'LOWER5MIN'];
+const FCAS_COLUMNS = FCAS.map((m) => `${m}RRP`).join(',');
+const fcas = () => FCAS.map((m) => (m === 'RAISEREG' ? 12.5 : 2));
+const CUMULATIVE_COLUMNS = ['ENERGY', ...FCAS].map((m) => `CUMUL_PRE_AP_${m.replace('SEC', '')}_PRICE`).join(',');
+const CUMULATIVE = { NSW1: 185002.5, QLD1: 150000, SA1: 1070000, TAS1: 90000, VIC1: 894000 };
+
+function table(name, columns, rows, version = 1) {
   const id = name.replace('.', ',');
-  return [`I,${id},1,${columns}`, ...rows.map((row) => `D,${id},1,${row.join(',')}`)].join('\n');
+  return [`I,${id},${version},${columns}`, ...rows.map((row) => `D,${id},${version},${row.join(',')}`)].join('\n');
 }
 const report = (...tables) => ['C,NEMP.WORLD,TEST', ...tables, 'C,"END OF REPORT",0', ''].join('\n');
 const perRegion = (make) => REGIONS.map(make);
@@ -40,11 +47,15 @@ const FOLDERS = {
     times: () => range(TODAY + 5 * MINUTE, TODAY + 1030 * MINUTE, 5 * MINUTE),
     csv: (t) =>
       report(
-        table('DISPATCH.PRICE', 'SETTLEMENTDATE,REGIONID,INTERVENTION,RRP', perRegion((r) => [quoted(t), r, 0, PRICE[r]])),
+        table(
+          'DISPATCH.PRICE',
+          `SETTLEMENTDATE,REGIONID,INTERVENTION,RRP,${FCAS_COLUMNS},${CUMULATIVE_COLUMNS}`,
+          perRegion((r) => [quoted(t), r, 0, PRICE[r], ...fcas(), CUMULATIVE[r], ...FCAS.map(() => 3000)]),
+        ),
         table(
           'DISPATCH.REGIONSUM',
-          'SETTLEMENTDATE,REGIONID,INTERVENTION,TOTALDEMAND,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW',
-          perRegion((r) => [quoted(t), r, 0, 7000, 6500, 1500]),
+          'SETTLEMENTDATE,REGIONID,INTERVENTION,DEMAND_AND_NONSCHEDGEN,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW,SS_WIND_CLEAREDMW,SS_SOLAR_CLEAREDMW',
+          perRegion((r) => [quoted(t), r, 0, 7000, 6500, 1500, 900, 600]),
         ),
         table('DISPATCH.INTERCONNECTORRES', 'SETTLEMENTDATE,INTERCONNECTORID,INTERVENTION,MWFLOW,EXPORTLIMIT,IMPORTLIMIT', [
           [quoted(t), 'V-SA', 0, 109.5, 109.5, -600],
@@ -60,8 +71,9 @@ const FOLDERS = {
       report(
         table(
           'P5MIN.REGIONSOLUTION',
-          'INTERVENTION,INTERVAL_DATETIME,REGIONID,RRP',
-          range(t, t + 55 * MINUTE, 5 * MINUTE).flatMap((at) => perRegion((r) => [0, quoted(at), r, PRICE[r] + 10])),
+          `INTERVENTION,INTERVAL_DATETIME,REGIONID,RRP,${FCAS_COLUMNS}`,
+          // Climbs from $5 above the price now to $16 above
+          range(t, t + 55 * MINUTE, 5 * MINUTE).flatMap((at, i) => perRegion((r) => [0, quoted(at), r, PRICE[r] + 5 + i, ...fcas()])),
         ),
       ),
   },
@@ -72,15 +84,27 @@ const FOLDERS = {
       report(
         table(
           'PREDISPATCH.REGION_PRICES',
-          'REGIONID,INTERVENTION,RRP,DATETIME',
-          range(t, TODAY + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, 0, r === 'VIC1' ? 17000 : 80, quoted(at)])),
+          `REGIONID,INTERVENTION,RRP,DATETIME,${FCAS_COLUMNS}`,
+          range(t, TODAY + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, 0, r === 'VIC1' ? 17000 : 80, quoted(at), ...fcas()])),
         ),
       ),
   },
   TradingIS_Reports: {
     prefix: 'PUBLIC_TRADINGIS_',
     times: () => range(TODAY - DAY + 5 * MINUTE, TODAY + 1025 * MINUTE, 5 * MINUTE),
-    csv: (t) => report(table('TRADING.PRICE', 'SETTLEMENTDATE,REGIONID,RRP', perRegion((r) => [quoted(t), r, PRICE[r]]))),
+    csv: (t) => report(table('TRADING.PRICE', `SETTLEMENTDATE,REGIONID,RRP,${FCAS_COLUMNS}`, perRegion((r) => [quoted(t), r, PRICE[r], ...fcas()]))),
+  },
+  Public_Prices: {
+    prefix: 'PUBLIC_PRICES_',
+    times: () => range(TODAY - 60 * DAY, TODAY - DAY, DAY),
+    // Half the day at $100 and 1,000 MW, half at $200 and 3,000 MW: $175 by volume.
+    // The latest day is $100 dearer.
+    csv: (t) => {
+      const extra = t === TODAY - DAY ? 100 : 0;
+      const rows = [[100, 1000], [200, 3000]].flatMap(([price, mw]) => perRegion((r) => [quoted(t), r, 0, price + extra, mw, ...fcas()]));
+      const columns = `SETTLEMENTDATE,REGIONID,INTERVENTION,RRP,TOTALDEMAND,${FCAS_COLUMNS}`;
+      return report(table('DREGION.', columns, rows, 2), table('DREGION.', columns, rows, 3));
+    },
   },
   'Operational_Demand/ACTUAL_HH': {
     prefix: 'PUBLIC_ACTUAL_OPERATIONAL_DEMAND_HH_',
@@ -135,10 +159,16 @@ export function dashboard(minutes = 1030, prices = PRICE) {
         settlementDate,
         regionId,
         price: prices[regionId],
-        totalDemand: 7000,
         scheduledGeneration: 5000,
-        semischeduledGeneration: 1500,
         interconnectorFlows,
+      })),
+      prices: REGIONS.map((regionId) => ({
+        regionId,
+        rrp: prices[regionId],
+        raiseRegRrp: 12.5,
+        ...Object.fromEntries(
+          ['raise1Sec', 'raise6Sec', 'raise60Sec', 'raise5Min', 'lowerReg', 'lower1Sec', 'lower6Sec', 'lower60Sec', 'lower5Min'].map((m) => [`${m}Rrp`, 2]),
+        ),
       })),
     },
   };

@@ -33,11 +33,11 @@ test('home shows dispatch, interconnectors and the outlook', async ({ page }) =>
   await page.goto('/');
   await expect(page.locator('.key-card')).toContainText('22/12/2026 17:10');
   await expect(tile(page, 'SA')).toContainText('-$7.01');
-  await expect(tile(page, 'SA')).toContainText('5,000MW');
+  await expect(tile(page, 'SA')).toHaveText(/7,000MW.*5,000MW.*900MW.*600MW/s);
   await expect(page.locator('.region')).toHaveCount(5);
   await expect(page.locator('.link.limit')).toHaveCount(1);
   await expect(page.locator('.link.limit')).toContainText('V-SA');
-  await expect(page.locator('.tiles').first()).toContainText('$307.57');
+  await expect(page.locator('.tiles').first()).toHaveText(/VIC.*\$313\.57.*\$308\.07.*\$302\.57/s);
 });
 
 test('demand forecasts load when switched on', async ({ page }) => {
@@ -104,7 +104,7 @@ test('menu closes on Escape, a tap elsewhere or a change of view', async ({ page
   const leave = [
     () => page.keyboard.press('Escape'),
     () => page.locator('h1').click(),
-    () => page.getByRole('link', { name: 'Demand' }).click(),
+    () => page.getByRole('link', { name: 'Demand', exact: true }).click(),
     () => button.click(),
   ];
   for (const close of leave) {
@@ -141,6 +141,99 @@ test('prices show actuals and forecasts, and spikes can be trimmed', async ({ pa
   await expect(page.locator('.data-table tbody tr').first()).toContainText('$297.57');
 });
 
+const part = (page, name) => page.locator(`[data-part=${name}]`);
+
+test('prices open on an overview of every region', async ({ page }) => {
+  await page.goto('/#prices');
+  await expect(page.locator('#tabs')).toBeHidden();
+  await expect(part(page, 'current')).toContainText('-$7.01');
+  await expect(part(page, 'current')).toContainText('Dispatch interval: 22/12/2026 17:10');
+  await expect(part(page, 'cumulative')).toContainText('$1.07M');
+  await expect(part(page, 'cumulative')).toContainText('$894K');
+  await expect(part(page, 'day')).toContainText('$275.00');
+  await expect(part(page, 'day')).toContainText('Trading day to 22/12/2026 04:00');
+  await expect(part(page, 'weeks')).toContainText('$178.57');
+  await expect(part(page, 'outlook').locator('.spark')).toHaveCount(5);
+});
+
+test('another market can be chosen, and carries into its charts', async ({ page }) => {
+  await page.goto('/#prices');
+  await page.locator('select').selectOption('Raise regulation');
+  await expect(part(page, 'current')).toContainText('Current Raise regulation price');
+  await expect(part(page, 'current')).toContainText('$12.50');
+  await expect(part(page, 'day')).toContainText('$12.50');
+  await expect(part(page, 'cumulative')).toContainText('$3K');
+  await part(page, 'current').getByRole('link', { name: 'SA' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA Raise regulation price ($/MWh)');
+  await expect(page.locator('.extra tr', { hasText: 'SA' })).toContainText('$12.50');
+  await page.getByRole('link', { name: 'All prices' }).click();
+  await expect(page.locator('select')).toHaveValue('RAISEREG');
+});
+
+test('tiles open their charts', async ({ page }) => {
+  const opens = { current: 'VIC Energy price', cumulative: 'VIC cumulative Energy price', day: 'VIC daily average', weeks: 'VIC daily average', outlook: 'VIC Energy price' };
+  for (const [name, title] of Object.entries(opens)) {
+    await page.goto('/#prices');
+    await expect(part(page, name)).not.toContainText('Loading');
+    await part(page, name).getByRole('link', { name: 'VIC' }).click();
+    await expect(page.locator('.chart-title')).toContainText(title);
+    await expect(page.locator('.plot .line').first()).toBeAttached();
+    await page.locator('#tabs button', { hasText: 'SA' }).click();
+    await expect(page.locator('.chart-title')).toContainText(title.replace('VIC', 'SA'));
+  }
+  await page.goto('/');
+  await tile(page, 'NSW').click();
+  await expect(page.locator('.chart-title')).toContainText('NSW Energy price');
+  await page.goBack();
+  await page.locator('.outlook .tiles').last().getByRole('link', { name: 'QLD' }).click();
+  await expect(page.locator('.chart-title')).toContainText('QLD operational demand');
+});
+
+test('daily averages are saved, so only new days are fetched', async ({ page }) => {
+  let files = 0;
+  page.on('request', (request) => (files += /Public_Prices\/.*zip/.test(request.url())));
+  await page.goto('/#prices');
+  await expect(part(page, 'weeks')).toContainText('$178.57');
+  expect(files).toBe(28);
+  await page.reload();
+  await expect(part(page, 'weeks')).toContainText('$178.57');
+  expect(files).toBe(28);
+});
+
+test('one part failing leaves the rest of the overview', async ({ page }) => {
+  await page.route('**/Public_Prices/**', (route) => route.fulfill({ status: 404, headers: CORS }));
+  await page.goto('/#prices');
+  await expect(part(page, 'day')).toContainText('Unavailable just now');
+  await expect(part(page, 'current')).toContainText('-$7.01');
+  await expect(part(page, 'outlook').locator('.spark')).toHaveCount(5);
+});
+
+test('demand, wind and solar wait for NEMWeb, dimmed until then', async ({ page }) => {
+  await page.goto('/');
+  await expect(tile(page, 'SA')).toContainText('900MW');
+  await expect(page.locator('.old')).toHaveCount(0);
+  summary = dashboard(1035);
+  await untilDue(page);
+  await expect(page.locator('.key-card')).toContainText('17:15', { timeout: 10_000 });
+  await expect(tile(page, 'SA').locator('.old')).toHaveCount(3);
+});
+
+test('dragging the zoomed map does not open a chart', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse only');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.evaluate(() => scrollTo(0, 0));
+  const box = await tile(page, 'NSW').boundingBox();
+  await page.mouse.move(box.x + 20, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 60, box.y - 40, { steps: 5 });
+  await page.mouse.up();
+  expect((await tile(page, 'NSW').boundingBox()).x).toBeCloseTo(box.x - 80, 0);
+  await expect(page.locator('h1')).toHaveText('Market overview');
+  await tile(page, 'NSW').click();
+  await expect(page.locator('.chart-title')).toContainText('NSW Energy price');
+});
+
 test('supply lists fuels and battery charging', async ({ page }) => {
   await page.goto('/#supply');
   const row = (name) => page.locator('.extra tr', { hasText: name });
@@ -151,7 +244,9 @@ test('supply lists fuels and battery charging', async ({ page }) => {
 
 // The 17:15 interval is first asked for at 17:10:15. Going much further in one step
 // would trip the request timeout, as the clock moves faster than the responses.
-const untilDue = (page) => page.clock.runFor(3 * 60_000 + 15_000);
+function untilDue(page) {
+  return page.clock.runFor(3 * 60_000 + 15_000);
+}
 
 test('a new price appears within seconds of being published', async ({ page }) => {
   await page.goto('/');
@@ -164,7 +259,7 @@ test('a new price appears within seconds of being published', async ({ page }) =
 });
 
 test('live prices show on the region tabs and extend the price chart', async ({ page }) => {
-  await page.goto('/#prices');
+  await page.goto('/#prices/NEM');
   await expect(page.locator('#tabs button', { hasText: 'SA' })).toContainText('-$7.01');
   summary = dashboard(1035);
   await untilDue(page);
@@ -195,7 +290,7 @@ test('keeps the last price and says so when everything fails, then recovers', as
 });
 
 test('switching every line off keeps the legend, so they can come back', async ({ page }) => {
-  for (const view of ['demand', 'supply', 'prices']) {
+  for (const view of ['demand', 'supply', 'prices/NEM']) {
     await page.goto(`/#${view}`);
     await expect(page.locator('.plot')).toBeVisible();
     const on = page.locator('.key[aria-pressed=true]');
@@ -356,9 +451,9 @@ test('can be installed as an app', async ({ page, browserName }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator(view === 'home' ? '.tiles' : '.plot').first()).toBeVisible();
+    await expect(page.locator(['home', 'prices'].includes(view) ? '.tiles' : '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
 });
