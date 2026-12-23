@@ -471,6 +471,37 @@ test('market notices list newest first and open in full', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Show older notices' })).toBeHidden();
 });
 
+test('pinching resizes notice text, never the page, and is remembered', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium' || !test.info().project.use.hasTouch, 'needs scripted touches');
+  await page.goto('/#notices');
+  const card = page.locator('.notices .card').first();
+  await expect(card).toBeVisible();
+  const client = await page.context().newCDPSession(page);
+  const pinch = async (from, to) => {
+    const touch = (type, ...points) =>
+      client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    const fingers = (d) => [[200, 400 - d], [200, 400 + d]];
+    await touch('touchStart', ...fingers(from));
+    for (let i = 1; i <= 5; i++) await touch('touchMove', ...fingers(from + ((to - from) * i) / 5));
+    await touch('touchEnd');
+  };
+  const size = (locator) => locator.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  await pinch(50, 75);
+  expect(await size(card)).toBeCloseTo(24, 0);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await card.click();
+  const body = page.locator('dialog .body');
+  const before = await size(body);
+  await pinch(75, 50);
+  expect(await size(body)).toBeCloseTo((before * 2) / 3, 0);
+  await pinch(20, 200);
+  expect(await size(body)).toBeCloseTo(0.92 * 16 * 2.5, 0);
+  expect(await page.evaluate(() => visualViewport.scale)).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.reload();
+  expect(await size(card)).toBeCloseTo(40, 0);
+});
+
 test('the menu leads to market notices', async ({ page }) => {
   await page.goto('/#prices');
   const link = page.locator('#menu').getByRole('link', { name: 'Market notices' });

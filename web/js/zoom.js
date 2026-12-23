@@ -1,4 +1,4 @@
-// Zooming and panning a chart's time axis, and the map.
+// Zooming and panning a chart's time axis and the map, and resizing text.
 import { HOUR } from './time.js';
 
 const MIN_SPAN = HOUR;
@@ -187,4 +187,56 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
   zoomIn.addEventListener('click', () => show(zoomMap(view, 2)));
   zoomOut.addEventListener('click', () => show(zoomMap(view, 0.5)));
   show(view);
+}
+
+const TEXT_SCALE = 'textScale';
+const TEXT_LIMITS = [0.8, 2.5];
+
+export const fitTextScale = (scale) => Math.min(Math.max(scale || 1, TEXT_LIMITS[0]), TEXT_LIMITS[1]);
+
+function savedTextScale() {
+  try {
+    return fitTextScale(+localStorage.getItem(TEXT_SCALE));
+  } catch {
+    return 1;
+  }
+}
+
+/** Pinching any of `nodes` resizes the text they share, remembered on the device. */
+export function attachTextZoom(...nodes) {
+  let scale = savedTextScale();
+  let origin = null; // { apart, scale } where the pinch began
+  const show = () => nodes.forEach((node) => node.style.setProperty('--text-scale', scale));
+  const apart = ([a, b]) => Math.max(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), 20);
+  for (const node of nodes) {
+    node.addEventListener(
+      'touchstart',
+      ({ touches }) => {
+        origin = touches.length === 2 ? { apart: apart(touches), scale } : null;
+      },
+      { passive: true },
+    );
+    node.addEventListener(
+      'touchmove',
+      (event) => {
+        if (!origin || event.touches.length !== 2) return;
+        event.preventDefault(); // or two fingers would scroll as well
+        scale = fitTextScale(origin.scale * (apart(event.touches) / origin.apart));
+        show();
+      },
+      { passive: false },
+    );
+    const finish = () => {
+      if (!origin) return;
+      origin = null;
+      try {
+        localStorage.setItem(TEXT_SCALE, scale);
+      } catch {
+        // Without storage it lasts until the page is left
+      }
+    };
+    node.addEventListener('touchend', finish);
+    node.addEventListener('touchcancel', finish);
+  }
+  show();
 }

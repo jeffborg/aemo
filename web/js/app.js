@@ -22,7 +22,7 @@ import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { attachMenu } from './menu.js';
 import { loadNotices } from './notices.js';
 import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
-import { attachMapZoom } from './zoom.js';
+import { attachMapZoom, attachTextZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
@@ -556,6 +556,7 @@ async function renderNotices(isCurrent) {
       render();
     });
     const dialog = $('dialog');
+    attachTextZoom($('.notices'), dialog);
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) dialog.close(); // the backdrop
     });

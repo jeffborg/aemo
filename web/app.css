@@ -54,7 +54,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-/* Pinching zooms the map or a chart, never the whole page */
+/* Pinching zooms the map, a chart or a notice's text, never the whole page */
 html { touch-action: pan-x pan-y; }
 body {
   margin: 0;
@@ -169,16 +169,16 @@ nav a[aria-current] { color: #fff; }
 }
 .button:disabled { opacity: .45; cursor: default; }
 .notices { display: grid; gap: 8px; padding: 12px 10px 0; }
-.notices .card { padding: 10px 14px; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.notices .card { padding: 10px 14px; border: 0; color: inherit; font: inherit; font-size: calc(1rem * var(--text-scale, 1)); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .notices small { display: block; }
 dialog {
   width: min(560px, 100vw - 32px); max-height: calc(100dvh - 48px); padding: 0;
-  background: var(--card); color: var(--text); border: 0; border-radius: 5px; box-shadow: 0 4px 24px #0008;
+  background: var(--card); color: var(--text); border: 0; border-radius: 5px; box-shadow: 0 4px 24px #0008; touch-action: pan-y;
 }
 dialog::backdrop { background: #0009; }
 dialog form { display: flex; flex-direction: column; max-height: inherit; }
-dialog h2 { padding: 18px 20px 10px; font-size: 1.05rem; overflow-wrap: anywhere; }
-dialog .body { flex: 1; min-height: 0; padding: 4px 20px; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
+dialog h2 { padding: 18px 20px 10px; font-size: calc(1.05rem * var(--text-scale, 1)); overflow-wrap: anywhere; }
+dialog .body { flex: 1; min-height: 0; padding: 4px 20px; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(.92rem * var(--text-scale, 1)); }
 dialog p { margin-top: 1em; white-space: normal; }
 dialog small { display: block; }
 dialog form > button { align-self: flex-end; min-height: 48px; padding: 0 20px; background: none; border: 0; color: var(--blue); font: inherit; font-weight: 500; cursor: pointer; }
