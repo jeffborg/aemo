@@ -70,7 +70,8 @@ small { font-size: .72em; color: var(--muted); }
 .icon.price { color: #f08c00; }
 .icon.demand { color: #d32f2f; }
 .icon.bolt { color: var(--bolt); }
-.icon.renew { color: #43a047; }
+.icon.wind { color: #43a047; }
+.icon.solar { color: #f2a900; }
 
 header {
   position: sticky; top: 0; z-index: 5;
@@ -128,7 +129,8 @@ nav a[aria-current] { color: #fff; }
 .card { background: var(--card); border-radius: 5px; box-shadow: 0 2px 5px #0003; text-align: center; }
 .overlay { font-size: clamp(11.5px, 3.25cqw, 18px); }
 .overlay .card { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; }
-.region { padding: .35em .7em .45em; line-height: 1.32; }
+.region { padding: .35em .7em .45em; line-height: 1.32; color: inherit; text-decoration: none; -webkit-user-drag: none; }
+.region .old { opacity: .5; }
 .region h2 { font-size: 1.1em; }
 .region p { font-variant-numeric: tabular-nums; }
 .link { padding: .2em .5em; line-height: 1.2; }
@@ -151,6 +153,15 @@ nav a[aria-current] { color: #fff; }
 .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; font-size: clamp(.74rem, 3.3vw, 1rem); }
 .tiles .card { padding: 6px 2px; }
 .tiles h3 { font-size: 1em; }
+.tiles a { color: inherit; text-decoration: none; }
+.tiles p { font-variant-numeric: tabular-nums; }
+.tiles p.minor { color: var(--muted); font-size: .88em; }
+.outlook > .as-at { margin-top: 10px; text-align: left; color: var(--muted); font-size: .85rem; }
+.outlook > .basis { margin: -8px 0 8px; color: var(--muted); font-size: .85rem; }
+.spark { display: block; width: 100%; height: 56px; overflow: visible; }
+.spark path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.spark .axis { stroke-width: 1; }
+.back { display: inline-block; padding: 12px 16px 0; color: inherit; }
 
 .chart-title { font-size: 1.1rem; font-weight: 500; text-align: center; padding: 14px 16px 0; }
 .updated { text-align: center; color: var(--muted); font-size: .85rem; min-height: 1.4em; }
@@ -195,6 +206,7 @@ button.key { cursor: pointer; }
 
 .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 8px 16px; }
 .controls label { display: flex; align-items: center; gap: 8px; min-height: 46px; border: 1px solid var(--rule); border-radius: 5px; padding: 8px 14px; }
+.controls select { font: inherit; color: inherit; background: var(--card); border: 0; min-height: 28px; }
 .controls input { font: inherit; color: inherit; background: none; border: 0; min-height: 28px; }
 .extra { padding: 8px 16px; }
 .note { color: var(--muted); font-size: .82rem; padding: 10px 0; }

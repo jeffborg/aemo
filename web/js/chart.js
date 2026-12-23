@@ -136,7 +136,7 @@ export function drawChart(root, options) {
       svg('text', { x: MARGIN.left - 8, y: y(tick) + 4, 'text-anchor': 'end' }, format(tick)),
     );
   }
-  const spacing = [0.25, 0.5, 1, 2, 3, 4, 6, 12, 24].find((h) => ((end - start) / HOUR / h) * 52 <= inner.w) * HOUR;
+  const spacing = [0.25, 0.5, 1, 2, 3, 4, 6, 12, 24, 48, 96, 168].find((h) => ((end - start) / HOUR / h) * 52 <= inner.w) * HOUR;
   for (let t = Math.ceil(start / spacing) * spacing; t <= end; t += spacing) {
     canvas.append(svg('line', { x1: x(t), x2: x(t), y1: MARGIN.top, y2: MARGIN.top + inner.h, class: 'grid' }));
     const anchor = x(t) > width - 24 ? 'end' : 'middle';

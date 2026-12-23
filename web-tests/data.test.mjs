@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { niceTicks } from '../web/js/chart.js';
-import { REGIONS, generationByFuel, sumRegions, summariseDispatch } from '../web/js/data.js';
+import { REGIONS, averagePrice, generationByFuel, sumRegions, summariseDispatch, totalPrices } from '../web/js/data.js';
 import { formatDateTime, parseTime, stamp } from '../web/js/time.js';
 
 const SETTLEMENTDATE = '2026/12/22 17:00:00';
@@ -10,11 +10,13 @@ const SETTLEMENTDATE = '2026/12/22 17:00:00';
 function dispatch(runs) {
   const rows = (make) => runs.flatMap((run) => REGIONS.map((REGIONID) => ({ REGIONID, INTERVENTION: run.id, ...make(run) })));
   return {
-    'DISPATCH.PRICE': rows((run) => ({ SETTLEMENTDATE, RRP: run.price })),
+    'DISPATCH.PRICE': rows((run) => ({ SETTLEMENTDATE, RRP: run.price, RAISE6SECRRP: '3', CUMUL_PRE_AP_RAISE6_PRICE: '4000' })),
     'DISPATCH.REGIONSUM': rows((run) => ({
-      TOTALDEMAND: run.demand,
+      DEMAND_AND_NONSCHEDGEN: run.demand,
       DISPATCHABLEGENERATION: '900',
       SEMISCHEDULE_CLEAREDMW: '200',
+      SS_WIND_CLEAREDMW: '150',
+      SS_SOLAR_CLEAREDMW: '50',
     })),
     'DISPATCH.INTERCONNECTORRES': [
       { INTERCONNECTORID: 'V-SA', INTERVENTION: '0', MWFLOW: '109.5', EXPORTLIMIT: '109.5', IMPORTLIMIT: '-600' },
@@ -27,7 +29,9 @@ function dispatch(runs) {
 test('summarises dispatch, separating wind and solar from scheduled generation', () => {
   const { time, regions, links } = summariseDispatch(dispatch([{ id: '0', price: '50', demand: '1000' }]));
   assert.equal(formatDateTime(time), '22/12/2026 17:00');
-  assert.deepEqual(regions.SA1, { price: 50, demand: 1000, scheduled: 700, semiScheduled: 200 });
+  const { prices, cumulative, ...amounts } = regions.SA1;
+  assert.deepEqual(amounts, { demand: 1000, scheduled: 700, wind: 150, solar: 50 });
+  assert.deepEqual([prices.ENERGY, prices.RAISE6SEC, cumulative.RAISE6SEC], [50, 3, 4000]);
   assert.equal(links['V-SA'].atLimit, true);
   assert.equal(links['NSW1-QLD1'].atLimit, false);
   assert.equal(links['V-S-MNSP1'].atLimit, false);
@@ -40,7 +44,7 @@ test('an intervention takes price from run 0 and quantities from run 1', () => {
       { id: '1', price: '999', demand: '1100' },
     ]),
   );
-  assert.equal(regions.NSW1.price, 50);
+  assert.equal(regions.NSW1.prices.ENERGY, 50);
   assert.equal(regions.NSW1.demand, 1100);
 });
 
@@ -57,6 +61,15 @@ test('groups generation by fuel and keeps battery charging separate', () => {
   const nem = generationByFuel(rows, units, 'NEM');
   assert.deepEqual([nem.black_coal, nem.battery, nem.charging, nem.other], [600, 30, 50, 0]);
   assert.equal(generationByFuel(rows, units, 'SA1').battery, 0);
+});
+
+test('energy averages are weighted by demand, FCAS averages are not', () => {
+  const row = (RRP, TOTALDEMAND, RAISEREGRRP, INTERVENTION = '0') => ({ REGIONID: 'SA1', RRP, TOTALDEMAND, RAISEREGRRP, INTERVENTION });
+  const day = (...rows) => ({ totals: totalPrices({ 'DREGION.': rows }) });
+  const first = day(row('100', '1000', '1'), row('200', '3000', '3'), row('9999', '3000', '9999', '1'));
+  assert.equal(averagePrice([first], 'SA1', 'ENERGY'), 175);
+  assert.equal(averagePrice([first], 'SA1', 'RAISEREG'), 2);
+  assert.equal(averagePrice([first, day(row('0', '4000', '5'))], 'SA1', 'ENERGY'), 87.5);
 });
 
 test('time stamps match NEMWeb file names', () => {
