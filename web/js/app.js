@@ -4,6 +4,7 @@ import {
   MARKETS,
   REGIONS,
   averagePrice,
+  loadBalance,
   loadCumulative,
   loadDailyPrices,
   loadDemandActual,
@@ -13,6 +14,7 @@ import {
   loadPeakDemand,
   loadPredispatch,
   loadPriceHistory,
+  loadRecentPrices,
   loadReserve,
   loadSupply,
   regionName,
@@ -28,11 +30,11 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'] };
 // Views that show one region at a time, never the whole NEM
-const ONE_REGION = ['reserve'];
+const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
 const HISTORY_DAYS = { demand: 58, prices: 13 };
 // How many market notices to show at a time
@@ -145,6 +147,7 @@ async function renderHome(isCurrent) {
       <div class="outlook"></div>
       <p class="more">
         <a class="button" href="#notices">${icon('notice')} Market notices</a>
+        <a class="button" href="#summary">${icon('chart')} Region summary</a>
         <a class="button" href="#reserve">${icon('chart')} Week-ahead reserve</a>
       </p>`;
     const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
@@ -556,6 +559,68 @@ async function renderSupply(isCurrent) {
     }.</p>`;
 }
 
+async function renderSummary(isCurrent) {
+  const id = activeRegion();
+  chartPage(`${scope()} supply and demand, last 24 hours`, '<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>');
+  const progress = {};
+  const report = (part) => (count, total) => {
+    progress[part] = [count, total];
+    if (!isCurrent() || $('.plot') || count % 12) return;
+    const [done, all] = Object.values(progress).reduce((sum, each) => [sum[0] + each[0], sum[1] + each[1]], [0, 0]);
+    updated(`Loading ${done} of ${all} reports…`);
+  };
+  const [balance, prices] = await Promise.all([loadBalance(report('balance')), loadRecentPrices(report('prices'))]);
+  if (!isCurrent()) return;
+  const latest = balance.at(-1);
+  if (!latest) return updated('No dispatch published yet');
+  updated(`Last dispatch interval ${formatDateTime(latest.time)}`);
+  const line = (field, name, color) => ({
+    id: `-${field}`,
+    name,
+    color: `var(--${color})`,
+    points: balance.map(({ time, regions }) => [time, regions[id][field]]),
+    hidden: state.shown.has(`-${field}`),
+  });
+  // Both charts share a time axis, and zoom together
+  const points = prices[id];
+  if (live && live.time > (points.at(-1)?.[0] ?? 0)) points.push([live.time, live.regions[id].prices.ENERGY]);
+  const end = Math.max(latest.time, points.at(-1)?.[0] ?? 0);
+  const charts = [
+    {
+      root: $('.chart'),
+      label: `${scope()} supply and demand`,
+      format: mw,
+      series: [
+        line('available', 'Available + net imports', 'violet'),
+        line('demand', 'Demand and non-scheduled', 'red'),
+        line('reserve', 'Reserve', 'aqua'),
+        line('wind', 'Large wind', 'green'),
+        line('solar', 'Large solar', 'yellow'),
+      ],
+      onToggle: toggle,
+    },
+    {
+      root: $('.chart.prices'),
+      label: `${scope()} energy price`,
+      format: axisDollars,
+      series: [{ id: 'price', name: 'Energy price', color: 'var(--orange)', points }],
+    },
+  ];
+  const draw = (chart) =>
+    drawChart(chart.root, {
+      ...chart,
+      start: end - DAY,
+      end,
+      zoom: state.zoom,
+      onZoom(zoom) {
+        state.zoom = zoom;
+        charts.filter((other) => other !== chart).forEach(draw);
+      },
+    });
+  charts.forEach(draw);
+  $('.extra').innerHTML = '<p class="note">Reserve is the generation on offer plus net imports, less demand. It is a guide rather than an AEMO figure. The supply chart has a point every 15 minutes, the price chart every 5.</p>';
+}
+
 async function renderReserve(isCurrent) {
   chartPage(`${scope()} forecast reserve, next 7 days`);
   const reserve = await loadReserve();
@@ -645,7 +710,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary };
 
 const problems = {};
 
@@ -736,7 +801,7 @@ $('#tabs').addEventListener('click', (event) => {
 });
 
 // Don't redraw underneath someone reading a tooltip or table
-const busy = () => $('.tip:not([hidden])') || $('.data-table[open]') || isGesturing($('.chart'));
+const busy = () => $('.tip:not([hidden])') || $('.data-table[open]') || [...document.querySelectorAll('.chart')].some(isGesturing);
 const refresh = () => {
   if (!document.hidden && !busy()) render();
 };

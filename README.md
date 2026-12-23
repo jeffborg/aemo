@@ -17,6 +17,7 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Demand | `Operational_Demand/ACTUAL_HH`, `Operational_Demand/FORECAST_HH` |
 | Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
 | Notices | `Market_Notice` |
+| Region summary | `DispatchIS_Reports`, `TradingIS_Reports`, `Public_Prices` |
 | Week-ahead reserve | `PDPASA`, `Short_Term_PASA_Reports` |
 | Prices | `DispatchIS_Reports`, `TradingIS_Reports`, `P5_Reports`, `PredispatchIS_Reports`, `Public_Prices` |
 

@@ -57,7 +57,7 @@ const reserveTable = (name, from, to) =>
 const FOLDERS = {
   DispatchIS_Reports: {
     prefix: 'PUBLIC_DISPATCHIS_',
-    times: () => range(TODAY + 5 * MINUTE, TODAY + 1030 * MINUTE, 5 * MINUTE),
+    times: () => range(TODAY - DAY + 5 * MINUTE, TODAY + 1030 * MINUTE, 5 * MINUTE),
     csv: (t) =>
       report(
         table(
@@ -67,8 +67,8 @@ const FOLDERS = {
         ),
         table(
           'DISPATCH.REGIONSUM',
-          'SETTLEMENTDATE,REGIONID,INTERVENTION,DEMAND_AND_NONSCHEDGEN,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW,SS_WIND_CLEAREDMW,SS_SOLAR_CLEAREDMW',
-          perRegion((r) => [quoted(t), r, 0, 7000, 6500, 1500, 900, 600]),
+          'SETTLEMENTDATE,REGIONID,INTERVENTION,TOTALDEMAND,AVAILABLEGENERATION,NETINTERCHANGE,DEMAND_AND_NONSCHEDGEN,DISPATCHABLEGENERATION,SEMISCHEDULE_CLEAREDMW,SS_WIND_CLEAREDMW,SS_SOLAR_CLEAREDMW',
+          perRegion((r) => [quoted(t), r, 0, 6800, 9000, -500, 7000, 6500, 1500, 900, 600]),
         ),
         table('DISPATCH.INTERCONNECTORRES', 'SETTLEMENTDATE,INTERCONNECTORID,INTERVENTION,MWFLOW,EXPORTLIMIT,IMPORTLIMIT', [
           [quoted(t), 'V-SA', 0, 109.5, 109.5, -600],
@@ -125,7 +125,7 @@ const FOLDERS = {
     // The latest day is $100 dearer.
     csv: (t) => {
       const extra = t === TODAY - DAY ? 100 : 0;
-      const rows = [[100, 1000], [200, 3000]].flatMap(([price, mw]) => perRegion((r) => [quoted(t), r, 0, price + extra, mw, ...fcas()]));
+      const rows = [[100, 1000], [200, 3000]].flatMap(([price, mw], i) => perRegion((r) => [quoted(t + (i ? DAY + 240 * MINUTE : 960 * MINUTE)), r, 0, price + extra, mw, ...fcas()]));
       const columns = `SETTLEMENTDATE,REGIONID,INTERVENTION,RRP,TOTALDEMAND,${FCAS_COLUMNS}`;
       return report(table('DREGION.', columns, rows, 2), table('DREGION.', columns, rows, 3));
     },

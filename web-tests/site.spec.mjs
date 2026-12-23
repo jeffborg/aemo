@@ -533,8 +533,24 @@ test('week-ahead reserve shows one region, and the lowest point of each', async 
   await expect(page.locator('.map')).toBeVisible();
 });
 
+test('region summary charts supply, demand and price, which zoom together', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('main').getByRole('link', { name: 'Region summary' }).click();
+  await expect(page.locator('.chart-title').first()).toHaveText('NSW supply and demand, last 24 hours');
+  await expect(page.locator('.updated')).toHaveText('Last dispatch interval 22/12/2026 17:10');
+  const [supply, price] = [page.locator('.chart').first(), page.locator('.chart.prices')];
+  await expect(supply.locator('.line')).toHaveCount(5);
+  await expect(price.locator('.line')).toHaveCount(1);
+  await price.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(supply.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  await supply.getByRole('button', { name: 'Reset zoom' }).click();
+  await expect(price.getByRole('button', { name: 'Reset zoom' })).toBeHidden();
+  await page.locator('#tabs').getByRole('button', { name: 'TAS' }).click();
+  await expect(page.locator('.chart-title').first()).toHaveText('TAS supply and demand, last 24 hours');
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary']) {
     await page.goto(`/#${view}`);
     await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
