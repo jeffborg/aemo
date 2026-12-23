@@ -60,7 +60,7 @@ const axisDollars = (value) =>
 const shortDollars = (value) =>
   `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-AU', { notation: 'compact', maximumSignificantDigits: 3 })}`;
 const marketName = () => Object.fromEntries(MARKETS)[state.market];
-const icon = (name) => `<svg class="icon ${name}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const icon = (name) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const CLIP = [-200, 600];
 const activeRegion = () => (state.region === 'NEM' && ONE_REGION.includes(state.view) ? 'NSW1' : state.region);
 const viewDay = () => state.day ?? startOfDay(nemNow());

@@ -67,11 +67,11 @@ h1, h2, h3, p, ul { margin: 0; padding: 0; }
 small { font-size: .72em; color: var(--muted); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .icon { width: 1.15em; height: 1.15em; fill: currentColor; vertical-align: -.2em; flex: none; }
-.icon.price { color: #f08c00; }
-.icon.demand { color: #d32f2f; }
-.icon.bolt { color: var(--bolt); }
-.icon.wind { color: #43a047; }
-.icon.solar { color: #f2a900; }
+.icon-price { color: #f08c00; }
+.icon-demand { color: #d32f2f; }
+.icon-bolt { color: var(--bolt); }
+.icon-wind { color: #43a047; }
+.icon-solar { color: #f2a900; }
 
 header {
   position: sticky; top: 0; z-index: 5;
