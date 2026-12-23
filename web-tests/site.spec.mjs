@@ -588,6 +588,15 @@ test('forecast accuracy compares the three forecasts', async ({ page }) => {
   expect(requests - before).toBeLessThan(10);
 });
 
+test('icons stay small, whatever they are called', async ({ page }) => {
+  for (const view of ['home', 'demand', 'supply']) {
+    await page.goto(`/#${view}`);
+    await expect(page.locator(view === 'home' ? '.tiles' : '.plot').first()).toBeVisible();
+    const heights = await page.locator('.icon:visible').evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().height));
+    expect(Math.max(...heights)).toBeLessThan(40);
+  }
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
   for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
