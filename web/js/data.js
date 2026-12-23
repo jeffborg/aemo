@@ -24,7 +24,7 @@ const cumulativeColumn = (market) => `CUMUL_PRE_AP_${market.replace('SEC', '')}_
 const perMarket = (value) => Object.fromEntries(MARKETS.map(([market]) => [market, value(market)]));
 
 const DEMAND_ACTUAL = 'Operational_Demand/ACTUAL_HH';
-const DEMAND_FORECAST = 'Operational_Demand/FORECAST_HH';
+export const DEMAND_FORECAST = 'Operational_Demand/FORECAST_HH';
 
 const byRegion = (rows) => Object.fromEntries(rows.map((row) => [row.REGIONID, row]));
 
@@ -278,7 +278,7 @@ export function sumRegions(rows, region, timeColumn, columns) {
 }
 
 const inDay = (day) => ([time]) => time > day && time <= day + DAY;
-const FORECAST = 'OPERATIONAL_DEMAND.FORECAST';
+export const FORECAST = 'OPERATIONAL_DEMAND.FORECAST';
 const POE = ['OPERATIONAL_DEMAND_POE50', 'OPERATIONAL_DEMAND_POE90', 'OPERATIONAL_DEMAND_POE10'];
 
 export async function loadDemandActual(day, region) {

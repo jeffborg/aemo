@@ -136,9 +136,22 @@ const FOLDERS = {
     csv: (t) =>
       report(table('OPERATIONAL_DEMAND.ACTUAL', 'REGIONID,INTERVAL_DATETIME,OPERATIONAL_DEMAND', perRegion((r) => [r, quoted(t), 5000]))),
   },
+  'Operational_Demand/ACTUAL_DAILY': {
+    prefix: 'PUBLIC_ACTUAL_OPERATIONAL_DEMAND_DAILY_',
+    times: () => range(TODAY - 60 * DAY, TODAY - DAY, DAY),
+    csv: (t) =>
+      report(
+        table(
+          'OPERATIONAL_DEMAND.ACTUAL',
+          'REGIONID,INTERVAL_DATETIME,OPERATIONAL_DEMAND',
+          range(t + 270 * MINUTE, t + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, quoted(at), 5000])),
+          3,
+        ),
+      ),
+  },
   'Operational_Demand/FORECAST_HH': {
     prefix: 'PUBLIC_FORECAST_OPERATIONAL_DEMAND_HH_',
-    times: () => range(TODAY - 2 * DAY, TODAY + 1050 * MINUTE, HALF),
+    times: () => range(TODAY - 40 * DAY, TODAY + 1050 * MINUTE, HALF),
     csv: (t) =>
       report(
         table(
