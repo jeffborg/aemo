@@ -1,0 +1,9 @@
+# Cloudflare serves web/ as static files, with no Worker code.
+name = "aemo"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "web"
+
+# Pull request previews need this block, even empty
+[previews]

@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --navy: #263f60;
   --navy-deep: #061737;
   --state: #1f4163;
@@ -31,27 +31,26 @@
   --gas: var(--orange);
   --hydro: var(--blue);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --state: #2b4d74;
-    --outline: #101820;
-    --page: #141a20;
-    --card: #222b34;
-    --text: #eef1f3;
-    --muted: #a5b0b9;
-    --rule: #35404a;
-    --band: #7d5f2c;
-    --red: #e66767;
-    --blue: #3987e5;
-    --aqua: #199e70;
-    --violet: #9085e9;
-    --orange: #d95926;
-    --yellow: #c98500;
-    --magenta: #d55181;
-    --limit: #ff8a80;
-    --flow: #6cc474;
-    --bolt: #ce7ddd;
-  }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --state: #2b4d74;
+  --outline: #101820;
+  --page: #141a20;
+  --card: #222b34;
+  --text: #eef1f3;
+  --muted: #a5b0b9;
+  --rule: #35404a;
+  --band: #7d5f2c;
+  --red: #e66767;
+  --blue: #3987e5;
+  --aqua: #199e70;
+  --violet: #9085e9;
+  --orange: #d95926;
+  --yellow: #c98500;
+  --magenta: #d55181;
+  --limit: #ff8a80;
+  --flow: #6cc474;
+  --bolt: #ce7ddd;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -79,7 +78,21 @@ header {
   padding-top: env(safe-area-inset-top);
   box-shadow: 0 2px 5px #0004;
 }
-h1 { font-size: 1.3rem; font-weight: 500; padding: 14px 16px; max-width: 900px; margin: auto; }
+.bar { position: relative; display: flex; align-items: center; max-width: 900px; margin: auto; }
+h1 { flex: 1; font-size: 1.3rem; font-weight: 500; padding: 14px 16px; }
+#menu-button { width: 52px; height: 52px; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; }
+#menu-button .icon { width: 26px; height: 26px; }
+#menu {
+  position: absolute; z-index: 1; top: 100%; right: 8px; padding: 14px 16px;
+  background: var(--card); color: var(--text); border-radius: 5px; box-shadow: 0 4px 16px #0006;
+}
+#menu fieldset { display: flex; margin: 0; padding: 0; border: 0; }
+#menu legend { padding: 0 0 8px; color: var(--muted); font-size: .88rem; }
+#menu label { position: relative; min-width: 72px; cursor: pointer; }
+#menu input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#menu span { display: block; padding: 10px 12px; text-align: center; border: 1px solid var(--rule); margin-left: -1px; }
+#menu input:checked + span { background: var(--navy); border-color: var(--navy); color: #fff; }
+#menu input:focus-visible + span { outline: 3px solid #5aa2f5; outline-offset: -3px; }
 #tabs { display: flex; max-width: 900px; margin: auto; }
 #tabs button {
   flex: 1; min-height: 44px; padding: 0;
