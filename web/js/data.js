@@ -1,6 +1,6 @@
 // Turns NEMWeb reports into the shapes the views draw.
 import { listFiles, readLatest, readReport } from './nemweb.js';
-import { DAY, HOUR, MINUTE, dayStamp, nemNow, parseTime, stamp } from './time.js';
+import { DAY, HOUR, MINUTE, dayStamp, nemNow, parseTime, stamp, startOfDay } from './time.js';
 
 export const REGIONS = ['QLD1', 'NSW1', 'VIC1', 'SA1', 'TAS1'];
 export const regionName = (id) => id.replace(/1$/, '');
@@ -24,7 +24,7 @@ const cumulativeColumn = (market) => `CUMUL_PRE_AP_${market.replace('SEC', '')}_
 const perMarket = (value) => Object.fromEntries(MARKETS.map(([market]) => [market, value(market)]));
 
 const DEMAND_ACTUAL = 'Operational_Demand/ACTUAL_HH';
-const DEMAND_FORECAST = 'Operational_Demand/FORECAST_HH';
+export const DEMAND_FORECAST = 'Operational_Demand/FORECAST_HH';
 
 const byRegion = (rows) => Object.fromEntries(rows.map((row) => [row.REGIONID, row]));
 
@@ -99,17 +99,20 @@ function pointsByRegion(rows, timeColumn, valueColumn) {
 }
 
 /** Names of a day's files. Intervals are named by their end, so midnight belongs to the day before. */
-async function listDay(folder, prefix, day, step) {
-  const names = await listFiles(folder, {
-    match: [`${prefix}${dayStamp(day)}`, `${prefix}${stamp(day + DAY)}`],
-  });
+const listDay = (folder, prefix, day, step) => listSpan(folder, prefix, day, day + DAY, step);
+
+/** Names of the files for each `step` after `from`, up to and including `to`. */
+async function listSpan(folder, prefix, from, to, step) {
+  const days = [];
+  for (let day = startOfDay(from); day < to; day += DAY) days.push(`${prefix}${dayStamp(day)}`);
+  const names = await listFiles(folder, { match: [...days, `${prefix}${stamp(to)}`] });
   const files = new Map();
   for (const name of names) {
     const at = name.indexOf(prefix) + prefix.length;
     files.set(name.slice(at, at + 12), name); // a later reissue wins
   }
   const found = [];
-  for (let time = day + step; time <= day + DAY; time += step) {
+  for (let time = from + step; time <= to; time += step) {
     const name = files.get(stamp(time));
     if (name) found.push(name);
   }
@@ -117,11 +120,11 @@ async function listDay(folder, prefix, day, step) {
 }
 
 /** Read many files, tolerating gaps; only fails if nothing could be read. */
-async function readAll(folder, names, wanted, onProgress) {
+async function readAll(folder, names, wanted, onProgress, reduce) {
   let count = 0;
   const results = await Promise.allSettled(
     names.map(async (name) => {
-      const tables = await readReport(folder, name, wanted);
+      const tables = await readReport(folder, name, wanted, reduce);
       onProgress?.(++count, names.length);
       return tables;
     }),
@@ -136,6 +139,57 @@ export async function loadPriceHistory(day, market = 'ENERGY', onProgress) {
   const names = await listDay('TradingIS_Reports', 'TRADINGIS_', day, 5 * MINUTE);
   const reports = await readAll('TradingIS_Reports', names, ['TRADING.PRICE'], onProgress);
   return pointsByRegion(reports.flatMap((r) => r['TRADING.PRICE']), 'SETTLEMENTDATE', priceColumn(market));
+}
+
+/** The five minute interval under way, named by its end. */
+const currentInterval = () => Math.ceil(nemNow() / (5 * MINUTE)) * 5 * MINUTE;
+
+const energyPrices = (tables) => pointsByRegion(pricingRun(tables['DREGION.']), 'SETTLEMENTDATE', 'RRP');
+
+/** {region: [[time, price]]} energy prices for the last 24 hours, taking what it can from the daily file. */
+export async function loadRecentPrices(onProgress) {
+  const to = currentInterval();
+  const from = to - DAY;
+  const daily = await readLatest('Public_Prices', ['DREGION.'], energyPrices).catch(() => null);
+  const covered = Math.min(Math.max(daily?.[REGIONS[0]].at(-1)?.[0] ?? from, from), to);
+  const names = await listSpan('TradingIS_Reports', 'TRADINGIS_', covered, to, 5 * MINUTE);
+  const reports = await readAll('TradingIS_Reports', names, ['TRADING.PRICE'], onProgress);
+  const recent = pointsByRegion(reports.flatMap((r) => r['TRADING.PRICE']), 'SETTLEMENTDATE', 'RRP');
+  return Object.fromEntries(
+    REGIONS.map((id) => [id, [...(daily?.[id] ?? []).filter(([time]) => time > from && time <= covered), ...recent[id]]]),
+  );
+}
+
+/** Supply and demand in each region at one dispatch: {time, regions: {region: { available, … }}}, all in MW. */
+export function summariseBalance(tables) {
+  const rows = physicalRun(tables['DISPATCH.REGIONSUM']);
+  const regions = {};
+  for (const row of rows) {
+    // Negative interchange is flow into the region
+    const available = +row.AVAILABLEGENERATION - +row.NETINTERCHANGE;
+    regions[row.REGIONID] = {
+      available,
+      demand: +row.DEMAND_AND_NONSCHEDGEN,
+      // Non-scheduled output isn't in `available`, so compare with the demand that excludes it
+      reserve: available - +row.TOTALDEMAND,
+      wind: +row.SS_WIND_CLEAREDMW,
+      solar: +row.SS_SOLAR_CLEAREDMW,
+    };
+  }
+  return { time: parseTime(rows[0].SETTLEMENTDATE), regions };
+}
+
+/** Every 15 minutes of the last 24 hours, ending with the latest dispatch. */
+export async function loadBalance(onProgress) {
+  const folder = 'DispatchIS_Reports';
+  const to = Math.floor(currentInterval() / (15 * MINUTE)) * 15 * MINUTE;
+  const [names, [latest]] = await Promise.all([
+    listSpan(folder, 'DISPATCHIS_', to - DAY, to, 15 * MINUTE),
+    listFiles(folder, { limit: 1 }),
+  ]);
+  if (latest && !names.includes(latest)) names.push(latest);
+  const reports = await readAll(folder, names, ['DISPATCH.REGIONSUM'], onProgress);
+  return reports.map(summariseBalance).sort((a, b) => a.time - b.time);
 }
 
 /** {region: [[time, $]]} running seven day totals, each half hour since yesterday began. */
@@ -224,7 +278,7 @@ export function sumRegions(rows, region, timeColumn, columns) {
 }
 
 const inDay = (day) => ([time]) => time > day && time <= day + DAY;
-const FORECAST = 'OPERATIONAL_DEMAND.FORECAST';
+export const FORECAST = 'OPERATIONAL_DEMAND.FORECAST';
 const POE = ['OPERATIONAL_DEMAND_POE50', 'OPERATIONAL_DEMAND_POE90', 'OPERATIONAL_DEMAND_POE10'];
 
 export async function loadDemandActual(day, region) {
@@ -292,7 +346,7 @@ export const FUELS = [
 ];
 
 let units;
-const loadUnits = () => (units ??= fetch('units.json').then((r) => r.json()));
+export const loadUnits = () => (units ??= fetch('units.json').then((r) => r.json()));
 
 export function generationByFuel(rows, unitMap, region) {
   const totals = Object.fromEntries(FUELS.map(([fuel]) => [fuel, 0]));
@@ -305,6 +359,20 @@ export function generationByFuel(rows, unitMap, region) {
     else if (fuel === 'battery') totals.charging -= value;
   }
   return totals;
+}
+
+/** One SCADA report as { time, output: Map of unit to MW }. */
+export function outputs(tables) {
+  const rows = tables['DISPATCH.UNIT_SCADA'];
+  return { time: parseTime(rows[0].SETTLEMENTDATE), output: new Map(rows.map((row) => [row.DUID, +row.SCADAVALUE])) };
+}
+
+/** Every unit's output each five minutes for the last 24 hours. */
+export async function loadOutputs(onProgress) {
+  const to = currentInterval();
+  const names = await listSpan('Dispatch_SCADA', 'DISPATCHSCADA_', to - DAY, to, 5 * MINUTE);
+  const readings = await readAll('Dispatch_SCADA', names, ['DISPATCH.UNIT_SCADA'], onProgress, outputs);
+  return readings.sort((a, b) => a.time - b.time);
 }
 
 /** Half hourly snapshots of generation by fuel, ending with the latest 5 minute reading. */

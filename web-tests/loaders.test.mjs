@@ -109,3 +109,22 @@ test('reserve runs for a week without gaps or repeats', async () => {
   assert.equal(points[0].reserve, 3500);
   assert.equal(points.find((point) => point.condition === 1).time, TODAY + 3 * DAY + 18.5 * HOUR);
 });
+
+test('recent prices join the daily file to the trading reports', async () => {
+  const points = (await data.loadRecentPrices()).NSW1;
+  assert.deepEqual(points.slice(0, 2), [
+    [TODAY + 4 * HOUR, 300], // the 16:00 price is more than 24 hours ago
+    [TODAY + 4 * HOUR + 5 * MINUTE, 97],
+  ]);
+  assert.equal(points.at(-1)[0], TODAY + 17 * HOUR + 5 * MINUTE);
+  // The same file still gives its totals
+  assert.equal(data.averagePrice(await data.loadDailyPrices(1), 'SA1', 'ENERGY'), 275);
+});
+
+test('supply and demand are read every 15 minutes, then at the latest dispatch', async () => {
+  const balance = await data.loadBalance();
+  assert.equal(balance.length, 97);
+  assert.equal(balance[0].time, TODAY - DAY + 17.25 * HOUR);
+  assert.equal(balance.at(-1).time, TODAY + 17 * HOUR + 10 * MINUTE);
+  assert.deepEqual(balance[0].regions.QLD1, { available: 9500, demand: 7000, reserve: 2700, wind: 900, solar: 600 });
+});
