@@ -99,3 +99,13 @@ test('a missing file leaves a gap rather than failing the day', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => (url.includes('202612201200_') ? new Response('', { status: 404 }) : real(url)));
   assert.deepEqual(await data.loadDemandActual(TODAY - 5 * DAY, 'NEM'), []);
 });
+
+test('reserve runs for a week without gaps or repeats', async () => {
+  const points = (await data.loadReserve()).SA1;
+  assert.equal(points[0].time, TODAY + 17.5 * HOUR);
+  assert.equal(points.at(-1).time, TODAY + 7 * DAY + 4 * HOUR);
+  assert.ok(points.every((point, i) => !i || point.time - points[i - 1].time === 30 * MINUTE));
+  assert.equal(points[0].available, 10_500);
+  assert.equal(points[0].reserve, 3500);
+  assert.equal(points.find((point) => point.condition === 1).time, TODAY + 3 * DAY + 18.5 * HOUR);
+});

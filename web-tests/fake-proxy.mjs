@@ -41,6 +41,19 @@ export function zip(text) {
 
 // folder: { prefix, step, first/last file times, csv(time) }
 const HALF = 30 * MINUTE;
+// 10,000 MW of capacity and 500 MW of imports, against demand of 7,000 MW. SA dips to LOR1 for one interval.
+const reserveTable = (name, from, to) =>
+  table(
+    `${name}.REGIONSOLUTION`,
+    'INTERVAL_DATETIME,REGIONID,DEMAND50,UNCONSTRAINEDCAPACITY,CONSTRAINEDCAPACITY,NETINTERCHANGEUNDERSCARCITY,SURPLUSRESERVE,LORCONDITION,RUNTYPE,CALCULATEDLOR1LEVEL,CALCULATEDLOR2LEVEL,SS_SOLAR_UIGF,SS_WIND_UIGF',
+    range(from, to, HALF).flatMap((at) =>
+      perRegion((r) => {
+        const short = r === 'SA1' && at === TODAY + 3 * DAY + 18.5 * 60 * MINUTE;
+        return [quoted(at), r, 7000, 9000, 1000, -500, short ? 400 : 3500, short ? 1 : 0, 'LOR', 500, 250, 800, 1200];
+      }),
+    ),
+    7,
+  );
 const FOLDERS = {
   DispatchIS_Reports: {
     prefix: 'PUBLIC_DISPATCHIS_',
@@ -88,6 +101,17 @@ const FOLDERS = {
           range(t, TODAY + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, 0, r === 'VIC1' ? 17000 : 80, quoted(at), ...fcas()])),
         ),
       ),
+  },
+  PDPASA: {
+    prefix: 'PUBLIC_PDPASA_',
+    times: () => [TODAY + 1050 * MINUTE],
+    csv: (t) => report(reserveTable('PDPASA', t, TODAY + DAY + 240 * MINUTE)),
+  },
+  Short_Term_PASA_Reports: {
+    prefix: 'PUBLIC_STPASA_',
+    times: () => [TODAY + 1020 * MINUTE],
+    // Starts early, so the overlap has to be dropped
+    csv: () => report(reserveTable('STPASA', TODAY + DAY + 180 * MINUTE, TODAY + 7 * DAY + 240 * MINUTE)),
   },
   TradingIS_Reports: {
     prefix: 'PUBLIC_TRADINGIS_',

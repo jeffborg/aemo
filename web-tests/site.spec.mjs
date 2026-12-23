@@ -514,8 +514,27 @@ test('the menu leads to market notices', async ({ page }) => {
   await expect(page.locator('#menu')).toBeHidden();
 });
 
+test('week-ahead reserve shows one region, and the lowest point of each', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('main').getByRole('link', { name: 'Week-ahead reserve' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('NSW forecast reserve, next 7 days');
+  await expect(page.locator('.updated')).toHaveText('Forecast to 29/12/2026 04:00');
+  await expect(page.locator('#tabs').getByRole('button', { name: 'NEM' })).toBeHidden();
+  await expect(page.locator('.line')).toHaveCount(4);
+  await page.getByRole('button', { name: 'Wind available' }).click();
+  await expect(page.locator('.line')).toHaveCount(5);
+  await page.getByRole('button', { name: 'Demand', exact: true }).click();
+  await expect(page.locator('.line')).toHaveCount(4);
+  await expect(page.locator('.extra tr', { hasText: 'SA' })).toHaveText(/400 MW.*18:30, 25\/12.*LOR1/);
+  await expect(page.locator('.extra tr', { hasText: 'VIC' })).toHaveText(/3,500 MW.*None/);
+  await page.locator('#tabs').getByRole('button', { name: 'SA' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA forecast reserve, next 7 days');
+  await page.getByRole('link', { name: '‹ Home' }).click();
+  await expect(page.locator('.map')).toBeVisible();
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve']) {
     await page.goto(`/#${view}`);
     await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

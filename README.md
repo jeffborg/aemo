@@ -17,6 +17,7 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Demand | `Operational_Demand/ACTUAL_HH`, `Operational_Demand/FORECAST_HH` |
 | Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
 | Notices | `Market_Notice` |
+| Week-ahead reserve | `PDPASA`, `Short_Term_PASA_Reports` |
 | Prices | `DispatchIS_Reports`, `TradingIS_Reports`, `P5_Reports`, `PredispatchIS_Reports`, `Public_Prices` |
 
 The 24 hour and 4 week averages use whole trading days (04:00 to 04:00) from `Public_Prices`. Energy is weighted by demand; FCAS markets are a plain average. The first visit downloads about 7 MB for the 4 weeks, then each day's totals are kept on the device.

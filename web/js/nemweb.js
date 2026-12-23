@@ -177,8 +177,8 @@ export function readText(folder, name, parse) {
   return keep(path, async () => parse(await (await request(path)).text()));
 }
 
-export async function readLatest(folder, wanted) {
+export async function readLatest(folder, wanted, reduce) {
   const [name] = await listFiles(folder, { limit: 1 });
   if (!name) throw new Error(`No files in ${folder}`);
-  return readReport(folder, name, wanted);
+  return readReport(folder, name, wanted, reduce);
 }

@@ -340,3 +340,37 @@ export async function loadSupply(day, region, onProgress) {
     rooftopTime: solar.at(-1)?.[0],
   };
 }
+
+/** AEMO's lack of reserve (LOR) outlook, as {region: [{ time, available, … }]}, all in MW. */
+export function summariseReserve(rows) {
+  const points = Object.fromEntries(REGIONS.map((id) => [id, []]));
+  for (const row of rows) {
+    if (row.RUNTYPE !== 'LOR') continue;
+    points[row.REGIONID]?.push({
+      time: parseTime(row.INTERVAL_DATETIME),
+      // Negative interchange is flow into the region. Reserve is this less demand.
+      available: +row.UNCONSTRAINEDCAPACITY + +row.CONSTRAINEDCAPACITY - +row.NETINTERCHANGEUNDERSCARCITY,
+      demand: +row.DEMAND50,
+      reserve: +row.SURPLUSRESERVE,
+      lor1: +row.CALCULATEDLOR1LEVEL,
+      lor2: +row.CALCULATEDLOR2LEVEL,
+      wind: +row.SS_WIND_UIGF,
+      solar: +row.SS_SOLAR_UIGF,
+      condition: +row.LORCONDITION,
+    });
+  }
+  for (const list of Object.values(points)) list.sort((a, b) => a.time - b.time);
+  return points;
+}
+
+/** The next week of reserve: PDPASA to the end of the next trading day, then STPASA. */
+export async function loadReserve() {
+  const read = (folder, table) => readLatest(folder, [table], (tables) => summariseReserve(tables[table]));
+  const [near, far] = await Promise.all([
+    read('PDPASA', 'PDPASA.REGIONSOLUTION'),
+    read('Short_Term_PASA_Reports', 'STPASA.REGIONSOLUTION'),
+  ]);
+  return Object.fromEntries(
+    REGIONS.map((id) => [id, [...near[id], ...far[id].filter(({ time }) => time > (near[id].at(-1)?.time ?? 0))]]),
+  );
+}
