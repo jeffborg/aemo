@@ -575,8 +575,21 @@ test('stations can be searched, filtered and opened', async ({ page }) => {
   await expect(cards).toHaveCount(1);
 });
 
+test('forecast accuracy compares the three forecasts', async ({ page }) => {
+  await page.goto('/#demand/SA1');
+  await page.locator('main').getByRole('link', { name: 'Forecast accuracy' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA average demand forecast error');
+  await expect(page.locator('.updated')).toHaveText('28 trading days to 22/12/2026 04:00', { timeout: 15_000 });
+  await expect(page.locator('.line')).toHaveCount(3);
+  await expect(page.locator('.extra tr', { hasText: '1Hr ahead' })).toHaveText(/199 MW\s*199 MW\s*4\.0%/);
+  const before = requests;
+  await page.reload();
+  await expect(page.locator('.line')).toHaveCount(3);
+  expect(requests - before).toBeLessThan(10);
+});
+
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
     await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

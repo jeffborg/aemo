@@ -1,3 +1,4 @@
+import { LEADS, LEAD_DAYS, errors, loadAccuracy } from './accuracy.js';
 import {
   AVERAGE_DAYS,
   FUELS,
@@ -31,9 +32,9 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], stations: ['supply', 'Supply'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
@@ -286,7 +287,8 @@ async function renderDemand(isCurrent) {
   });
   $('.extra').innerHTML = `<p class="note">Day ahead is AEMO's forecast issued around midday the day before.${
     region === 'NEM' ? ' The NEM band adds up the regional 10% and 90% levels, so it is slightly wider than a true NEM-wide interval.' : ''
-  }</p>`;
+  }</p>
+  <p class="more"><a class="button" href="#accuracy/${region}">${icon('chart')} Forecast accuracy</a></p>`;
 }
 
 const noForecast = Object.fromEntries(REGIONS.map((id) => [id, []]));
@@ -563,6 +565,43 @@ async function renderSupply(isCurrent) {
     <p class="more"><a class="button" href="#stations/${region}">${icon('bolt')} Station output</a></p>`;
 }
 
+async function renderAccuracy(isCurrent) {
+  const { region } = state;
+  chartPage(`${scope()} average demand forecast error`);
+  const days = await loadAccuracy((count, total) => {
+    if (isCurrent() && !$('.plot')) updated(`Checking ${count} of ${total} days…`);
+  });
+  if (!isCurrent()) return;
+  updated(`${days.length} trading days to ${formatDateTime(days.at(-1).time)}`);
+  const colors = { one: 'violet', four: 'aqua', day: 'blue' };
+  drawChart($('.chart'), {
+    label: `${scope()} average demand forecast error each day`,
+    start: days[0].time - DAY / 2,
+    end: days.at(-1).time + DAY / 2,
+    zoom: state.zoom,
+    onZoom,
+    format: mw,
+    series: LEADS.map(([id, name]) => ({
+      id: `-${id}`,
+      name,
+      color: `var(--${colors[id]})`,
+      points: days.flatMap(({ time, areas }) => (areas[region][id]?.count ? [[time, errors([areas[region][id]]).mae]] : [])),
+      hidden: state.shown.has(`-${id}`),
+    })),
+    onToggle: toggle,
+  });
+  const week = days.slice(-LEAD_DAYS);
+  const row = ([id, name]) => {
+    const found = errors(week.flatMap(({ areas }) => areas[region][id] ?? []));
+    return `<tr><th>${name}</th>${found ? `<td>${mw(found.mae)}</td><td>${mw(found.rmse)}</td><td>${found.percent.toFixed(1)}%</td>` : '<td>–</td><td>–</td><td>–</td>'}</tr>`;
+  };
+  $('.extra').innerHTML = `<table>
+      <thead><tr><th>Last ${week.length} days</th><th>Average error</th><th>RMSE</th><th>Of demand</th></tr></thead>
+      <tbody>${LEADS.map(row).join('')}</tbody>
+    </table>
+    <p class="note">AEMO's middle forecast against actual operational demand, on the hour. RMSE counts large misses more heavily. Day ahead is the forecast issued around midday the day before. The 1 and 4 hour lines start a week back, and grow as this device saves more days.</p>`;
+}
+
 let stations = []; // the latest reading of each, once loaded
 
 const fuelNames = Object.fromEntries(FUELS);
@@ -802,7 +841,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy };
 
 const problems = {};
 
