@@ -1006,24 +1006,27 @@ async function renderLink(isCurrent) {
 const explanation = ({ place, why }) => (why ? `<p>${escapeHtml(place ? `${place}: ${why[0].toLowerCase()}${why.slice(1)}` : `AEMO says: ${why}`)}</p>` : '<p>No description on file for this one.</p>');
 
 async function renderConstraints(isCurrent) {
-  if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="limits"></div><div class="extra"></div>`;
+  if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p>
+      <div class="extra"><p class="note">These network limits changed which generators ran. The dollar figure isn't a price anyone pays. It's what one more megawatt of room would have saved, each hour.</p>
+      <details class="data-table"><summary>Why are they so high?</summary><p class="note">When a line is full, cheap generators behind it are held back and dearer ones elsewhere run instead. Generators can bid as low as -$1,000/MWh to be sure of running. If the region's price is $80, an extra megawatt from one of them saves $80 plus $1,000, so $1,080. Limits that affect several places at once can cost more.</p></details></div>
+      <div class="limits"></div><div class="extra rest"></div>`;
   const { time, main: first, rest, frequency } = await loadConstraints(state.at);
   if (!isCurrent()) return;
   updated(`Dispatch interval ${formatDateTime(time)}, NEM time`);
-  const cost = (value) => (value > PRICE_CAP ? 'Over the cap' : `${dollars(value)}<small>/MWh</small>`);
+  const cost = (value) => (value > PRICE_CAP ? 'Over the cap' : `$${Math.round(value).toLocaleString('en-AU')}<small> per MW</small>`);
   const linkNames = (ids) => ids.map((id) => LINKS[id]).filter(Boolean).map(({ from, to }) => `${regionName(from)} – ${regionName(to)}`);
   const card = ({ id, cost: value, place, why, affects, links }) => {
     const set = linkNames(links);
     return `<div class="card"><span class="row"><b>${escapeHtml(place || id)}</b><span>${cost(value)}</span></span>
       ${why ? `<span>${escapeHtml(place ? why : `AEMO says: ${why}`)}</span>` : ''}
       ${set.length ? `<span>This set the ${set.join(' and ')} limit${set.length > 1 ? 's' : ''}.</span>` : ''}
-      <small>${[affects && affects !== 'Other' && affects, place && id, !why && 'No description on file'].filter(Boolean).map(escapeHtml).join(' · ')}</small></div>`;
+      <small>${[!set.length && affects && affects !== 'Other' && affects, place && id, !why && 'No description on file'].filter(Boolean).map(escapeHtml).join(' · ')}</small></div>`;
   };
   setHtml($('.limits'), first.map(card).join('') || '<p class="loading">No network limits were in play</p>');
   setHtml(
-    $('.extra'),
+    $('.rest'),
     `${rest.length ? `<details class="data-table"><summary>${rest.length} more, ${frequency} of them for frequency control</summary><div class="limits">${rest.map(card).join('')}</div></details>` : ''}
-    <p class="note">These limits changed which generators ran, or how much power moved between regions. The figure is what 1 MW more room would have saved. Over the cap means it's worth more than the $${PRICE_CAP.toLocaleString('en-AU')}/MWh price cap, so no offer could get around it. Explanations are worked out from AEMO's own descriptions.</p>`,
+    <p class="note">Over the cap means the room is worth more than the $${PRICE_CAP.toLocaleString('en-AU')}/MWh price cap, so no bid could get around it. Explanations are worked out from AEMO's own descriptions.</p>`,
   );
 }
 
