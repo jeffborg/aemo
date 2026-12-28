@@ -84,7 +84,7 @@ export async function loadPredispatch(market = 'ENERGY') {
   return pointsByRegion(pricingRun(tables['PREDISPATCH.REGION_PRICES']), 'DATETIME', priceColumn(market));
 }
 
-function pointsByRegion(rows, timeColumn, valueColumn) {
+export function pointsByRegion(rows, timeColumn, valueColumn) {
   const points = Object.fromEntries(REGIONS.map((id) => [id, []]));
   for (const row of rows) {
     points[row.REGIONID]?.push([parseTime(row[timeColumn]), +row[valueColumn]]);
@@ -97,7 +97,7 @@ function pointsByRegion(rows, timeColumn, valueColumn) {
 const listDay = (folder, prefix, day, step) => listSpan(folder, prefix, day, day + DAY, step);
 
 /** Names of the files for each `step` after `from`, up to and including `to`. */
-async function listSpan(folder, prefix, from, to, step) {
+export async function listSpan(folder, prefix, from, to, step) {
   const days = [];
   for (let day = startOfDay(from); day < to; day += DAY) days.push(`${prefix}${dayStamp(day)}`);
   const names = await listFiles(folder, { match: [...days, `${prefix}${stamp(to)}`] });
@@ -115,7 +115,7 @@ async function listSpan(folder, prefix, from, to, step) {
 }
 
 /** Read many files, tolerating gaps; only fails if nothing could be read. */
-async function readAll(folder, names, wanted, onProgress, reduce) {
+export async function readAll(folder, names, wanted, onProgress, reduce) {
   let count = 0;
   const results = await Promise.allSettled(
     names.map(async (name) => {

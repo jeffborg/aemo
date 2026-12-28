@@ -197,6 +197,14 @@ nav a[aria-current] { color: #fff; }
 .badge.at-limit { color: var(--limit); }
 .badge.against { background: var(--against); border-color: var(--against); color: #15191e; font-weight: 500; }
 .said { display: grid; gap: 6px; justify-items: start; margin: 10px 10px 0; padding: 12px 14px; text-align: left; }
+.said .row { width: 100%; }
+.said .row b { font-weight: 500; }
+.said span { color: var(--muted); }
+.said b { color: var(--text); }
+.said .badge { color: inherit; }
+.said .badge.at-limit { color: var(--limit); }
+.said .badge.against { color: #15191e; }
+.choice .button[aria-current] { background: var(--navy); border-color: var(--navy); color: #fff; }
 .said p { color: var(--muted); font-size: .92rem; }
 .extra .said { margin: 0; color: inherit; text-decoration: none; }
 .limits span { overflow-wrap: anywhere; }
