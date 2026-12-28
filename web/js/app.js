@@ -27,7 +27,7 @@ import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
 import { attachMenu } from './menu.js';
-import { loadNotices } from './notices.js';
+import { loadDayNotices, loadNotices, priceEvents } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
 import { attachMapZoom, attachTextZoom } from './zoom.js';
@@ -51,7 +51,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE, station: '', link: '', search: '', fuel: '' };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, zoom: null, notices: NOTICE_PAGE, station: '', link: '', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -225,10 +225,12 @@ function chartPage(title, controls = '', intro = '') {
     main.dataset.key = key;
     main.innerHTML = `${backLink()}${intro}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
       <div class="chart"></div>${controls}<div class="extra"></div>`;
-    $('#clip')?.addEventListener('change', (event) => {
-      state.clipSpikes = event.target.checked;
-      render();
-    });
+    for (const [id, setting] of [['#clip', 'clipSpikes'], ['#marks', 'marks']]) {
+      $(id)?.addEventListener('change', (event) => {
+        state[setting] = event.target.checked;
+        render();
+      });
+    }
     const date = $('input[type=date]');
     date?.addEventListener('change', () => {
       const day = date.value ? Date.parse(date.value) : null;
@@ -526,13 +528,17 @@ async function renderGrid() {
 
 const renderPrices = (isCurrent) => (CHARTS[state.chart] ?? renderPriceOverview)(isCurrent);
 
+const EVENT_COLORS = { limit: 'var(--against)', review: 'var(--review)', reserve: 'var(--reserve)' };
+let dayNotices = { day: null, notices: [] }; // kept so a refresh can draw them straight away
+
 async function renderPriceChart(isCurrent) {
   const { region, shown, market } = state;
   const day = viewDay();
   const today = !state.day;
   chartPage(
     `${scope()} ${marketName()} price${region === 'NEM' ? 's by region' : ''} ($/MWh)`,
-    dayPicker(`<label><input type="checkbox" id="clip"${state.clipSpikes ? ' checked' : ''}> Trim to ${axisDollars(CLIP[0])} – ${axisDollars(CLIP[1])}</label>`),
+    dayPicker(`<label><input type="checkbox" id="clip"${state.clipSpikes ? ' checked' : ''}> Trim to ${axisDollars(CLIP[0])} – ${axisDollars(CLIP[1])}</label>
+      <label><input type="checkbox" id="marks"${state.marks ? ' checked' : ''}> Notices</label>`),
   );
   const [history, ahead, predispatch] = await Promise.all([
     loadPriceHistory(day, market, (count, total) => {
@@ -569,18 +575,25 @@ async function renderPriceChart(isCurrent) {
     }
   }
   const end = Math.max(day + DAY, ...(today ? predispatch[REGIONS[0]].map((p) => p[0]) : []));
-  drawChart($('.chart'), {
-    label: `${scope()} ${marketName()} price`,
-    start: day,
-    end,
-    now: nemNow(),
-    zoom: state.zoom,
-    onZoom,
-    format: axisDollars,
-    clip: state.clipSpikes ? CLIP : undefined,
-    series,
-    onToggle: toggle,
-  });
+  const draw = (events) => {
+    const review = events.filter(({ pending }) => pending).map((event) => [event.from, event.to]);
+    drawChart($('.chart'), {
+      label: `${scope()} ${marketName()} price`,
+      start: day,
+      end,
+      now: nemNow(),
+      zoom: state.zoom,
+      onZoom,
+      format: axisDollars,
+      clip: state.clipSpikes ? CLIP : undefined,
+      marks: events.map((event, i) => ({ ...event, color: EVENT_COLORS[event.kind], label: i + 1 })),
+      series: series.map((line) => ({ ...line, dashed: review })),
+      onToggle: toggle,
+    });
+  };
+  const events = () => (state.marks && dayNotices.day === day ? priceEvents(dayNotices.notices, day, region, nemNow()) : []);
+  const drawn = events();
+  draw(drawn);
 
   const stats = (id) => {
     const prices = history[id].map((p) => p[1]);
@@ -591,7 +604,37 @@ async function renderPriceChart(isCurrent) {
       <thead><tr><th>Region</th><th>${today ? 'Latest' : 'Last'}</th><th>Average</th><th>Low</th><th>High</th></tr></thead>
       <tbody>${REGIONS.map((id) => `<tr><th>${regionName(id)}</th>${stats(id)}</tr>`).join('')}</tbody>
     </table></div>
-    ${today ? '<p class="note">Prices to the right of the dashed line are AEMO forecasts.</p>' : ''}`;
+    ${today ? '<p class="note">Prices to the right of the dashed line are AEMO forecasts.</p>' : ''}
+    <section class="events"></section>`;
+
+  if (!state.marks) return;
+  const list = (content) => {
+    $('.events').innerHTML = `<h2>Notices behind these prices</h2>${content}
+      <p class="more"><a class="button" href="#notices">${icon('notice')} All market notices</a></p>`;
+  };
+  const describe = (found) =>
+    list(
+      `${found
+        .map(
+          ({ kind, title, lines }, i) => `<div class="card"><i style="background:${EVENT_COLORS[kind]}">${i + 1}</i><div>${title}${lines.map((line) => `<small>${escapeHtml(line)}</small>`).join('')}</div></div>`,
+        )
+        .join('')}
+      ${found.some(({ kind }) => kind === 'reserve') ? '' : `<div class="card"><div>Low reserve (LOR) or emergency reserve (RERT)</div><b>None ${today ? 'so far today' : 'that day'}</b></div>`}`,
+    );
+  if (dayNotices.day === day) describe(drawn);
+  else list('<p class="note">Loading…</p>');
+  // The prices don't wait for these
+  try {
+    const notices = await loadDayNotices(day);
+    if (!isCurrent()) return;
+    dayNotices = { day, notices };
+    const found = events();
+    describe(found);
+    if (JSON.stringify(found) !== JSON.stringify(drawn) && !busy()) draw(found);
+  } catch (error) {
+    console.error(error);
+    if (isCurrent() && dayNotices.day !== day) list("<p class=\"note\">Couldn't load these just now.</p>");
+  }
 }
 
 async function renderSupply(isCurrent) {
