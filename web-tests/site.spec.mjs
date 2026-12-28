@@ -158,7 +158,7 @@ test('prices open on an overview of every region', async ({ page }) => {
 
 test('another market can be chosen, and carries into its charts', async ({ page }) => {
   await page.goto('/#prices');
-  await page.locator('select').selectOption('Raise regulation');
+  await page.locator('main select').selectOption('Raise regulation');
   await expect(part(page, 'current')).toContainText('Current Raise regulation price');
   await expect(part(page, 'current')).toContainText('$12.50');
   await expect(part(page, 'day')).toContainText('$12.50');
@@ -167,7 +167,7 @@ test('another market can be chosen, and carries into its charts', async ({ page 
   await expect(page.locator('.chart-title')).toHaveText('SA Raise regulation price ($/MWh)');
   await expect(page.locator('.extra tr', { hasText: 'SA' })).toContainText('$12.50');
   await page.getByRole('link', { name: 'All prices' }).click();
-  await expect(page.locator('select')).toHaveValue('RAISEREG');
+  await expect(page.locator('main select')).toHaveValue('RAISEREG');
 });
 
 test('tiles open their charts', async ({ page }) => {
@@ -645,7 +645,7 @@ test('cumulative prices show how close each region is to a price cap', async ({ 
   await expect(page.locator('.cap')).toContainText('add up to $1,250,000');
   await page.goto('/#prices');
   await expect(part(page, 'cumulative')).toContainText('85.6%');
-  await page.locator('select').selectOption('Raise regulation');
+  await page.locator('main select').selectOption('Raise regulation');
   await expect(part(page, 'cumulative')).not.toContainText('%');
   await page.goto('/#prices/SA1/cumulative/ENERGY');
   await expect(row('SA')).toContainText('85.6%');
@@ -684,6 +684,60 @@ test('forecasts through the day show their range against the actual', async ({ p
   await expect(page.locator('.said')).toHaveText(/Actual 6,800 MW.*6,650 to 6,990 MW/s);
   await page.locator('#tabs').getByRole('button', { name: 'VIC' }).click();
   await expect(page.locator('.chart-title')).toHaveText('VIC demand');
+});
+
+test('looking back moves every screen to the chosen time, until live again', async ({ page }) => {
+  await page.goto('/');
+  await expect(tile(page, 'SA')).toBeVisible();
+  await page.getByRole('button', { name: 'Look back' }).click();
+  const bar = page.locator('#past');
+  await expect(bar).toContainText('Tue 22/12, 17:05 NEM time');
+  await expect(page.locator('.key-card')).toContainText('22/12/2026 17:05');
+  await expect(page.locator('.outlook')).toContainText('VIC had the highest price, at $297.57');
+  await expect(page.locator('.outlook')).toContainText('1 interconnector was at its limit, and 1 was moving power against price');
+  await bar.getByRole('button', { name: 'Back 5 minutes' }).click();
+  await expect(page.locator('.key-card')).toContainText('17:00');
+  await bar.getByLabel('Time of day').fill('108');
+  await expect(page.locator('.key-card')).toContainText('22/12/2026 09:00');
+
+  // A new price leaves it alone
+  summary = dashboard(1035);
+  await untilDue(page);
+  await expect(page.locator('.key-card')).toContainText('09:00');
+
+  for (const [view, text] of [['links', 'Dispatch interval 22/12/2026 09:00'], ['constraints', 'Dispatch interval 22/12/2026 09:00'], ['grid', 'Dispatch interval 22/12/2026 09:00'], ['supply', 'Reading at 22/12/2026 09:00']]) {
+    await page.evaluate((hash) => (location.hash = hash), view);
+    await expect(page.locator('.updated')).toContainText(text);
+  }
+  await page.evaluate(() => (location.hash = 'prices'));
+  await expect(part(page, 'current')).toContainText('22/12/2026 09:00');
+  await expect(part(page, 'outlook')).toBeHidden();
+  await page.evaluate(() => (location.hash = 'notices'));
+  await expect(bar).toContainText('This screen always shows the latest');
+  await expect(bar.getByLabel('Time of day')).toBeHidden();
+  await bar.getByRole('button', { name: 'Back to live' }).click();
+  await expect(bar).toBeHidden();
+  await page.evaluate(() => (location.hash = 'home'));
+  await expect(page.locator('.tiles').first()).toBeVisible();
+  await expect(page.locator('.key-card')).toContainText('17:15', { timeout: 10_000 });
+});
+
+test('looking back to a day opens its charts, and says when there is no report', async ({ page }) => {
+  await page.goto('/');
+  await expect(tile(page, 'SA')).toBeVisible();
+  await page.getByRole('button', { name: 'Look back' }).click();
+  const bar = page.locator('#past');
+  await bar.getByLabel('Day', { exact: true }).selectOption('Mon 21/12');
+  await expect(page.locator('.key-card')).toContainText('21/12/2026 17:05');
+  await bar.getByRole('button', { name: 'Next price spike' }).click();
+  await expect(bar).toContainText('No region went over $300/MWh after this');
+  await page.evaluate(() => (location.hash = 'prices/VIC1'));
+  await expect(page.locator('.updated')).toHaveText('Actual prices to 22/12/2026 00:00');
+  await expect(page.locator('.line')).toHaveCount(1);
+  await expect(page.locator('.now')).toBeAttached();
+  await bar.getByLabel('Day', { exact: true }).selectOption('Sun 20/12');
+  await expect(bar).toContainText('AEMO has no report for 17:25. Try another time.');
+  await expect(bar).toContainText('Mon 21/12, 17:05');
 });
 
 test('tapping an interconnector on the map opens it', async ({ page }) => {

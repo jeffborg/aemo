@@ -30,6 +30,8 @@ The 24 hour and 4 week averages use whole trading days (04:00 to 04:00) from `Pu
 
 All times are NEM time (AEST, no daylight saving).
 
+**Look back** on Home moves Home, Demand, Supply, Prices, Interconnectors, Binding constraints and the forecasts to any 5 minutes in the last two days, which is as long as AEMO keeps the reports.
+
 ## Installing it as an app
 
 - **iPhone or iPad:** open the live site in Safari, then Share > Add to Home Screen.

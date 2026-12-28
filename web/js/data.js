@@ -1,6 +1,6 @@
 // Turns NEMWeb reports into the shapes the views draw.
 import { listFiles, readLatest, readReport } from './nemweb.js';
-import { DAY, HOUR, MINUTE, dayStamp, nemNow, parseTime, stamp, startOfDay } from './time.js';
+import { DAY, HOUR, MINUTE, dayStamp, formatTime, nemNow, parseTime, stamp, startOfDay } from './time.js';
 
 export const REGIONS = ['QLD1', 'NSW1', 'VIC1', 'SA1', 'TAS1'];
 export const regionName = (id) => id.replace(/1$/, '');
@@ -72,6 +72,15 @@ const DISPATCH = ['DISPATCH.PRICE', 'DISPATCH.REGIONSUM', 'DISPATCH.INTERCONNECT
 
 export const loadDispatch = () => readLatest('DispatchIS_Reports', DISPATCH, summariseDispatch);
 
+/** The report for one 5 minute interval, which is kept for about two days. */
+export async function readInterval(folder, prefix, time, wanted, reduce) {
+  const name = (await listFiles(folder, { match: [`${prefix}${stamp(time)}`] })).at(-1); // a later reissue wins
+  if (!name) throw new Error(`AEMO has no report for ${formatTime(time)}`);
+  return readReport(folder, name, wanted, reduce);
+}
+
+export const loadDispatchAt = (time) => readInterval('DispatchIS_Reports', 'DISPATCHIS_', time, DISPATCH, summariseDispatch);
+
 /** {region: [[time, price]]} for the next hour in 5 minute steps. */
 export async function loadHourAhead(market = 'ENERGY') {
   const tables = await readLatest('P5_Reports', ['P5MIN.REGIONSOLUTION']);
@@ -141,18 +150,39 @@ const currentInterval = () => Math.ceil(nemNow() / (5 * MINUTE)) * 5 * MINUTE;
 
 const energyPrices = (tables) => pointsByRegion(pricingRun(tables['DREGION.']), 'SETTLEMENTDATE', 'RRP');
 
-/** {region: [[time, price]]} energy prices for the last 24 hours, taking what it can from the daily file. */
-export async function loadRecentPrices(onProgress) {
-  const to = currentInterval();
-  const from = to - DAY;
-  const daily = await readLatest('Public_Prices', ['DREGION.'], energyPrices).catch(() => null);
-  const covered = Math.min(Math.max(daily?.[REGIONS[0]].at(-1)?.[0] ?? from, from), to);
+/** {region: [[time, price]]} energy prices after `from`, up to `to`, taking what it can from the daily files. */
+export async function loadPriceSpan(from, to, onProgress) {
+  // Each covers the trading day from 04:00
+  const days = [];
+  for (let day = startOfDay(from) - DAY; day + 28 * HOUR <= to; day += DAY) if (day + 28 * HOUR > from) days.push(`PRICES_${dayStamp(day)}`);
+  const files = days.length ? await listFiles('Public_Prices', { match: days }).catch(() => []) : [];
+  const found = await readAll('Public_Prices', files, ['DREGION.'], undefined, energyPrices).catch(() => []);
+  const daily = Object.fromEntries(REGIONS.map((id) => [id, [...new Map(found.flatMap((each) => each[id]))].sort((a, b) => a[0] - b[0])]));
+  const covered = Math.min(Math.max(daily[REGIONS[0]].at(-1)?.[0] ?? from, from), to);
   const names = await listSpan('TradingIS_Reports', 'TRADINGIS_', covered, to, 5 * MINUTE);
   const reports = await readAll('TradingIS_Reports', names, ['TRADING.PRICE'], onProgress);
   const recent = pointsByRegion(reports.flatMap((r) => r['TRADING.PRICE']), 'SETTLEMENTDATE', 'RRP');
   return Object.fromEntries(
-    REGIONS.map((id) => [id, [...(daily?.[id] ?? []).filter(([time]) => time > from && time <= covered), ...recent[id]]]),
+    REGIONS.map((id) => [id, [...daily[id].filter(([time]) => time > from && time <= covered), ...recent[id]]]),
   );
+}
+
+/** The last 24 hours of energy prices. */
+export const loadRecentPrices = (onProgress) => loadPriceSpan(currentInterval() - DAY, currentInterval(), onProgress);
+
+/** What counts as a price spike, in $/MWh: the level most price insurance pays out above. */
+export const SPIKE = 300;
+
+/** The next time any region's price jumps above that: { time, region, price }, or nothing. */
+export function findSpike(prices, after) {
+  const lookups = Object.entries(prices).map(([region, points]) => [region, new Map(points)]);
+  const times = [...new Set(Object.values(prices).flatMap((points) => points.map(([time]) => time)))].sort((a, b) => a - b);
+  let above = false;
+  for (const time of times) {
+    const [region, price] = lookups.map(([id, points]) => [id, points.get(time) ?? -Infinity]).reduce((a, b) => (b[1] > a[1] ? b : a));
+    if (price > SPIKE && !above && time > after) return { time, region, price };
+    above = price > SPIKE;
+  }
 }
 
 /** Supply and demand in each region at one dispatch: {time, regions: {region: { available, … }}}, all in MW. */
@@ -382,12 +412,12 @@ export async function loadOutputs(onProgress) {
   return readings.sort((a, b) => a.time - b.time);
 }
 
-/** Half hourly snapshots of generation by fuel, ending with the latest 5 minute reading. */
-export async function loadSupply(day, region, onProgress) {
+/** Half hourly snapshots of generation by fuel, plus the 5 minute reading at `at`, or the latest one. */
+export async function loadSupply(day, region, onProgress, at) {
   const [unitMap, scadaNames, [latest], rooftopNames] = await Promise.all([
     loadUnits(),
     listDay('Dispatch_SCADA', 'DISPATCHSCADA_', day, 30 * MINUTE),
-    listFiles('Dispatch_SCADA', { limit: 1 }),
+    listFiles('Dispatch_SCADA', at ? { match: [`DISPATCHSCADA_${stamp(at)}`] } : { limit: 1 }),
     listFiles('ROOFTOP_PV/ACTUAL', { match: [`SATELLITE_${dayStamp(day)}`] }),
   ]);
   if (latest && !scadaNames.includes(latest)) scadaNames.push(latest);

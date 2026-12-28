@@ -24,6 +24,17 @@ test('dispatch is the latest interval', async () => {
   assert.equal(regions.SA1.prices.ENERGY, -7.01);
 });
 
+test('a past dispatch can be asked for by its time', async () => {
+  assert.equal((await data.loadDispatchAt(TODAY + 9 * HOUR)).time, TODAY + 9 * HOUR);
+  await assert.rejects(data.loadDispatchAt(TODAY - 3 * DAY), /no report for 00:00/);
+});
+
+test('prices over a span join the daily files to the 5 minute ones', async () => {
+  const { VIC1 } = await data.loadPriceSpan(TODAY - 9 * HOUR, TODAY + 17 * HOUR);
+  assert.deepEqual(VIC1.slice(0, 3), [[TODAY - 8 * HOUR, 200], [TODAY + 4 * HOUR, 300], [TODAY + 4 * HOUR + 5 * MINUTE, 297.57]]);
+  assert.equal(VIC1.at(-1)[0], TODAY + 17 * HOUR);
+});
+
 test('hour ahead prices reach 55 minutes past the first interval', async () => {
   const points = (await data.loadHourAhead()).QLD1;
   assert.equal(points.length, 12);

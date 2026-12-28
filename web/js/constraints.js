@@ -1,5 +1,5 @@
 // Binding constraints: the network and system limits that changed what was dispatched, in plain English.
-import { isAtLimit, physicalRun } from './data.js';
+import { isAtLimit, physicalRun, readInterval } from './data.js';
 import { readLatest } from './nemweb.js';
 import { parseTime } from './time.js';
 
@@ -106,14 +106,18 @@ export function describeConstraints({ time, binding, setBy }, known) {
   return { time, main: all.filter(isMain), rest: all.filter((each) => !isMain(each)), frequency: all.filter(({ id }) => isFrequency(id)).length };
 }
 
-export async function loadConstraints() {
-  const [found, known] = await Promise.all([readLatest('DispatchIS_Reports', TABLES, bindingConstraints), loadDescriptions()]);
+/** For the interval at `at`, or the latest. */
+const loadBinding = (at) =>
+  at ? readInterval('DispatchIS_Reports', 'DISPATCHIS_', at, TABLES, bindingConstraints) : readLatest('DispatchIS_Reports', TABLES, bindingConstraints);
+
+export async function loadConstraints(at) {
+  const [found, known] = await Promise.all([loadBinding(at), loadDescriptions()]);
   return describeConstraints(found, known);
 }
 
 /** What holds an interconnector at its limit: { time, id, place, why }, or nothing if it isn't at one. */
-export async function loadLimitReason(link) {
-  const [{ time, setBy }, known] = await Promise.all([readLatest('DispatchIS_Reports', TABLES, bindingConstraints), loadDescriptions()]);
+export async function loadLimitReason(link, at) {
+  const [{ time, setBy }, known] = await Promise.all([loadBinding(at), loadDescriptions()]);
   const id = setBy[link];
   return id && { time, id, ...(known[id] ? explain(known[id][0]) : { place: '', why: '' }) };
 }
