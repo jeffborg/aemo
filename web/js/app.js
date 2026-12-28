@@ -21,6 +21,7 @@ import {
   regionName,
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
+import { PRICE_CAP, loadConstraints, loadLimitReason } from './constraints.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
@@ -33,9 +34,9 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
@@ -741,7 +742,8 @@ async function renderLinks(isCurrent) {
   if (state.link) return renderLink(isCurrent);
   if (!$('.flows')) {
     main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="flows"></div>
-      <p class="note">The bar is the flow allowed right now, and the dot is the flow. Against price means power is moving to a region at least $${AGAINST_PRICE}/MWh cheaper. All times are NEM time.</p>`;
+      <p class="note">The bar is the flow allowed right now, and the dot is the flow. Against price means power is moving to a region at least $${AGAINST_PRICE}/MWh cheaper. All times are NEM time.</p>
+      <p class="more"><a class="button" href="#constraints">${icon('limit')} Binding constraints</a></p>`;
   }
   drawLinks();
 }
@@ -753,9 +755,12 @@ async function renderLink(isCurrent) {
   chartPage('Flow and limits (MW)', '<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>', '<div class="said card" hidden></div>');
   drawLinkNow();
   const end = live?.time ?? Math.floor(nemNow() / (5 * MINUTE)) * 5 * MINUTE;
-  const { points, limits, prices, against } = await loadLinkHistory(id, end, (count, total) => {
-    if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
-  });
+  const [{ points, limits, prices, against }, reason] = await Promise.all([
+    loadLinkHistory(id, end, (count, total) => {
+      if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
+    }),
+    loadLimitReason(id).catch(() => null),
+  ]);
   if (!isCurrent()) return;
   if (!points.length) return updated('No dispatch published yet');
   updated(`Dispatch interval ${formatDateTime(points.at(-1)[0])}, NEM time`);
@@ -782,7 +787,34 @@ async function renderLink(isCurrent) {
     end - LINK_HOURS * HOUR,
     end,
   );
-  $('.extra').innerHTML = `<p class="note">The last ${LINK_HOURS} hours, every 5 minutes. The shaded range is what AEMO allowed at the time. Against price means power moved to a region at least $${AGAINST_PRICE}/MWh cheaper.</p>`;
+  const why = reason && `<a class="card said" href="#constraints"><b>What set the limit at ${formatTime(reason.time)}</b>${explanation(reason)}<small>${escapeHtml(reason.id)}</small></a>`;
+  $('.extra').innerHTML = `${why || ''}<p class="more"><a class="button" href="#constraints">${icon('limit')} All binding constraints</a></p>
+    <p class="note">The last ${LINK_HOURS} hours, every 5 minutes. The shaded range is what AEMO allowed at the time. Against price means power moved to a region at least $${AGAINST_PRICE}/MWh cheaper.</p>`;
+}
+
+/** Why a constraint is there. Ones we can't put simply are shown in AEMO's words. */
+const explanation = ({ place, why }) => (why ? `<p>${escapeHtml(place ? `${place}: ${why[0].toLowerCase()}${why.slice(1)}` : `AEMO says: ${why}`)}</p>` : '<p>No description on file for this one.</p>');
+
+async function renderConstraints(isCurrent) {
+  if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="limits"></div><div class="extra"></div>`;
+  const { time, main: first, rest, frequency } = await loadConstraints();
+  if (!isCurrent()) return;
+  updated(`Dispatch interval ${formatDateTime(time)}, NEM time`);
+  const cost = (value) => (value > PRICE_CAP ? 'Over the cap' : `${dollars(value)}<small>/MWh</small>`);
+  const linkNames = (ids) => ids.map((id) => LINKS[id]).filter(Boolean).map(({ from, to }) => `${regionName(from)} – ${regionName(to)}`);
+  const card = ({ id, cost: value, place, why, affects, links }) => {
+    const set = linkNames(links);
+    return `<div class="card"><span class="row"><b>${escapeHtml(place || id)}</b><span>${cost(value)}</span></span>
+      ${why ? `<span>${escapeHtml(place ? why : `AEMO says: ${why}`)}</span>` : ''}
+      ${set.length ? `<span>This set the ${set.join(' and ')} limit${set.length > 1 ? 's' : ''}.</span>` : ''}
+      <small>${[affects && affects !== 'Other' && affects, place && id, !why && 'No description on file'].filter(Boolean).map(escapeHtml).join(' · ')}</small></div>`;
+  };
+  setHtml($('.limits'), first.map(card).join('') || '<p class="loading">No network limits were in play</p>');
+  setHtml(
+    $('.extra'),
+    `${rest.length ? `<details class="data-table"><summary>${rest.length} more, ${frequency} of them for frequency control</summary><div class="limits">${rest.map(card).join('')}</div></details>` : ''}
+    <p class="note">These limits changed which generators ran, or how much power moved between regions. The figure is what 1 MW more room would have saved. Over the cap means it's worth more than the $${PRICE_CAP.toLocaleString('en-AU')}/MWh price cap, so no offer could get around it. Explanations are worked out from AEMO's own descriptions.</p>`,
+  );
 }
 
 /** What an interconnector is doing now, in words. */
@@ -941,7 +973,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints };
 
 const problems = {};
 
@@ -985,9 +1017,11 @@ async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
   $('h1').textContent = state.link ? `${regionName(LINKS[state.link].from)} – ${regionName(LINKS[state.link].to)} flow` : TITLES[state.view];
-  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links', 'constraints'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  let tab = state.view;
+  while (PARENTS[tab]) [tab] = PARENTS[tab];
   for (const link of document.querySelectorAll('nav a')) {
-    if (link.hash === `#${PARENTS[state.view]?.[0] ?? state.view}`) link.setAttribute('aria-current', 'page');
+    if (link.hash === `#${tab}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   for (const button of document.querySelectorAll('#tabs button')) {
