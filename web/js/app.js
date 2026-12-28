@@ -23,18 +23,19 @@ import {
 import { drawChart, isGesturing } from './chart.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
+import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
 import { attachMenu } from './menu.js';
 import { loadNotices } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
-import { DAY, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
+import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
 import { attachMapZoom, attachTextZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
@@ -48,7 +49,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE, station: '', search: '', fuel: '' };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, zoom: null, notices: NOTICE_PAGE, station: '', link: '', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -66,9 +67,8 @@ const CLIP = [-200, 600];
 const activeRegion = () => (state.region === 'NEM' && ONE_REGION.includes(state.view) ? 'NSW1' : state.region);
 const viewDay = () => state.day ?? startOfDay(nemNow());
 
-// Positive flow runs from the first region to the second. Arrows show where
-// positive and negative flows point on the map.
-const LINKS = {
+// Where each interconnector goes on the map, and where its positive and negative flows point
+const LINK_PLACES = {
   'NSW1-QLD1': { x: 63, y: 32.5, arrows: ['up', 'down'] },
   'N-Q-MNSP1': { x: 86, y: 32.5, arrows: ['up', 'down'] },
   'NSW1-SA1': { x: 48, y: 47, arrows: ['left', 'right'] },
@@ -119,13 +119,13 @@ function regionCard(id, data, old) {
 }
 
 function linkCard(id, { flow, atLimit }) {
-  const place = LINKS[id];
+  const place = LINK_PLACES[id];
   if (!place) return '';
   const arrow = place.arrows[flow < 0 ? 1 : 0];
-  return `<div class="card link${atLimit ? ' limit' : ''}" style="${at(place)}" title="${id}${atLimit ? ' (at limit)' : ''}">
+  return `<a class="card link${atLimit ? ' limit' : ''}" href="#links/${id}" style="${at(place)}" title="${id}${atLimit ? ' (at limit)' : ''}">
     <p>${mwParts(flow)}<svg class="icon" style="transform:rotate(${ROTATION[arrow]}deg)" role="img" aria-label="flowing ${arrow} the map${atLimit ? ', at limit' : ''}"><use href="#i-arrow"/></svg></p>
     <h3>${id}</h3>
-  </div>`;
+  </a>`;
 }
 
 /** A card for each region, opening the chart at `link`. */
@@ -149,6 +149,7 @@ async function renderHome(isCurrent) {
       <div class="outlook"></div>
       <p class="more">
         <a class="button" href="#notices">${icon('notice')} Market notices</a>
+        <a class="button" href="#links">${icon('link')} Interconnectors</a>
         <a class="button" href="#summary">${icon('chart')} Region summary</a>
         <a class="button" href="#reserve">${icon('chart')} Week-ahead reserve</a>
       </p>`;
@@ -211,15 +212,16 @@ function backLink() {
   let [view, name] = PARENTS[state.view] ?? [];
   if (state.view === 'prices') [view, name] = ['prices', 'All prices'];
   if (state.station) [view, name] = [`stations/${state.region}`, 'All stations'];
+  if (state.link) [view, name] = ['links', 'All interconnectors'];
   return view ? `<a class="back" href="#${view}">‹ ${name}</a>` : '';
 }
 
 /** Tabs, heading and chart holder shared by the chart views. Kept across refreshes. */
-function chartPage(title, controls = '') {
-  const key = [state.view, activeRegion(), state.chart, state.station, state.market, viewDay()].join('/');
+function chartPage(title, controls = '', intro = '') {
+  const key = [state.view, activeRegion(), state.chart, state.station, state.link, state.market, viewDay()].join('/');
   if (main.dataset.key !== key) {
     main.dataset.key = key;
-    main.innerHTML = `${backLink()}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
+    main.innerHTML = `${backLink()}${intro}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
       <div class="chart"></div>${controls}<div class="extra"></div>`;
     $('#clip')?.addEventListener('change', (event) => {
       state.clipSpikes = event.target.checked;
@@ -690,6 +692,116 @@ async function renderStation(isCurrent) {
     <p class="note">Output at ${formatDateTime(latest.time)}. Energy value is the output times the regional price every 5 minutes. It leaves out losses, contracts, FCAS and running costs, so it isn't what the station earned.</p>`;
 }
 
+/** Draw charts that share a time axis, and zoom together. */
+function drawTogether(charts, start, end) {
+  const draw = (chart) =>
+    drawChart(chart.root, {
+      ...chart,
+      start,
+      end,
+      zoom: state.zoom,
+      onZoom(zoom) {
+        state.zoom = zoom;
+        charts.filter((other) => other !== chart).forEach(draw);
+      },
+    });
+  charts.forEach(draw);
+}
+
+/** "NSW → VIC", in the direction power is moving. */
+const route = ({ source, sink, flow }) => `${regionName(source)} ${flow ? '→' : '–'} ${regionName(sink)}`;
+const badges = ({ atLimit, against }) =>
+  `<span class="badges">${atLimit ? '<span class="badge at-limit">At limit</span>' : ''}${against ? '<span class="badge against">Against price</span>' : ''}</span>`;
+
+function drawLinks() {
+  if (!$('.flows') || !live) return;
+  const links = describeLinks(live);
+  // One scale for all, so their sizes can be compared
+  const most = Math.max(...links.flatMap(({ flow, high, low }) => [flow, high, low].map(Math.abs)), 1);
+  const place = (value) => 50 + (value / most) * 48;
+  const price = (region) => `${regionName(region)} ${dollars(live.regions[region].prices.ENERGY)}`;
+  updated(`Dispatch interval ${formatDateTime(live.time)}, ${links.filter(({ atLimit }) => atLimit).length} at limit`);
+  setHtml(
+    $('.flows'),
+    links
+      .map((link) => {
+        const [left, right] = [link.low, link.high].map(place).sort((a, b) => a - b);
+        const name = [link.name, link.id, link.closed && 'no flow allowed'].filter(Boolean).join(' · ');
+        return `<a class="card" href="#links/${link.id}">
+          <span class="row"><b>${route(link)}</b><span>${mwParts(Math.abs(link.flow))}</span></span>
+          <span class="row"><small>${name}</small>${badges(link)}</span>
+          <span class="track" aria-hidden="true"><i style="left:${left}%;width:${right - left}%"></i><i class="flow${link.atLimit ? ' at-limit' : ''}" style="left:${place(link.flow)}%"></i></span>
+          <span class="row"><small>${price(link.from)}</small><small>${price(link.to)}</small></span></a>`;
+      })
+      .join(''),
+  );
+}
+
+async function renderLinks(isCurrent) {
+  if (state.link) return renderLink(isCurrent);
+  if (!$('.flows')) {
+    main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="flows"></div>
+      <p class="note">The bar is the flow allowed right now, and the dot is the flow. Against price means power is moving to a region at least $${AGAINST_PRICE}/MWh cheaper. All times are NEM time.</p>`;
+  }
+  drawLinks();
+}
+
+async function renderLink(isCurrent) {
+  const { link: id } = state;
+  const { from, to } = LINKS[id];
+  const names = [from, to].map(regionName);
+  chartPage('Flow and limits (MW)', '<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>', '<div class="said card" hidden></div>');
+  drawLinkNow();
+  const end = live?.time ?? Math.floor(nemNow() / (5 * MINUTE)) * 5 * MINUTE;
+  const { points, limits, prices, against } = await loadLinkHistory(id, end, (count, total) => {
+    if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
+  });
+  if (!isCurrent()) return;
+  if (!points.length) return updated('No dispatch published yet');
+  updated(`Dispatch interval ${formatDateTime(points.at(-1)[0])}, NEM time`);
+  const spans = { name: 'Against price', color: 'var(--against)', ranges: against };
+  drawTogether(
+    [
+      {
+        root: $('.chart'),
+        label: `Flow between ${names.join(' and ')}, against its limits`,
+        format: (value) => (value ? `${mw(Math.abs(value))} to ${names[value > 0 ? 1 : 0]}` : '0 MW'),
+        axis: (value) => (value ? `${Math.abs(value).toLocaleString('en-AU')} ${value > 0 ? '↑' : '↓'} ${names[value > 0 ? 1 : 0]}` : '0'),
+        band: { name: 'Allowed range', short: 'Allowed', color: 'var(--allowed)', points: limits },
+        spans,
+        series: [{ id: 'flow', name: 'Flow', color: 'var(--text)', points }],
+      },
+      {
+        root: $('.chart.prices'),
+        label: `${names.join(' and ')} energy prices`,
+        format: axisDollars,
+        spans: { ...spans, name: '' },
+        series: [from, to].map((region) => ({ id: region, name: regionName(region), color: REGION_COLORS[region], points: prices[region] })),
+      },
+    ],
+    end - LINK_HOURS * HOUR,
+    end,
+  );
+  $('.extra').innerHTML = `<p class="note">The last ${LINK_HOURS} hours, every 5 minutes. The shaded range is what AEMO allowed at the time. Against price means power moved to a region at least $${AGAINST_PRICE}/MWh cheaper.</p>`;
+}
+
+/** What an interconnector is doing now, in words. */
+function drawLinkNow() {
+  if (!$('.said') || !live?.links[state.link]) return;
+  const link = describeLink(state.link, live);
+  const { source, sink, flow } = link;
+  const [start, end] = [source, sink].map(regionName);
+  const price = (region) => dollars(live.regions[region].prices.ENERGY);
+  const amount = Math.round(Math.abs(flow)).toLocaleString('en-AU');
+  $('.said').hidden = false;
+  setHtml(
+    $('.said'),
+    `<b>${flow ? `${amount} MW from ${start} to ${end}` : `Nothing flowing between ${start} and ${end}`}</b>
+      <p>At ${formatTime(live.time)}, ${start} was ${price(source)} and ${end} was ${price(sink)}${link.against ? ', so power was moving to the cheaper region' : ''}.</p>
+      ${link.closed ? '<p>Its limits are both zero, so no flow is allowed.</p>' : ''}${badges(link)}`,
+  );
+}
+
 async function renderSummary(isCurrent) {
   const id = activeRegion();
   chartPage(`${scope()} supply and demand, last 24 hours`, '<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>');
@@ -712,7 +824,6 @@ async function renderSummary(isCurrent) {
     points: balance.map(({ time, regions }) => [time, regions[id][field]]),
     hidden: state.shown.has(`-${field}`),
   });
-  // Both charts share a time axis, and zoom together
   const points = prices[id];
   if (live && live.time > (points.at(-1)?.[0] ?? 0)) points.push([live.time, live.regions[id].prices.ENERGY]);
   const end = Math.max(latest.time, points.at(-1)?.[0] ?? 0);
@@ -737,18 +848,7 @@ async function renderSummary(isCurrent) {
       series: [{ id: 'price', name: 'Energy price', color: 'var(--orange)', points }],
     },
   ];
-  const draw = (chart) =>
-    drawChart(chart.root, {
-      ...chart,
-      start: end - DAY,
-      end,
-      zoom: state.zoom,
-      onZoom(zoom) {
-        state.zoom = zoom;
-        charts.filter((other) => other !== chart).forEach(draw);
-      },
-    });
-  charts.forEach(draw);
+  drawTogether(charts, end - DAY, end);
   $('.extra').innerHTML = '<p class="note">Reserve is the generation on offer plus net imports, less demand. It is a guide rather than an AEMO figure. The supply chart has a point every 15 minutes, the price chart every 5.</p>';
 }
 
@@ -841,7 +941,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks };
 
 const problems = {};
 
@@ -867,6 +967,8 @@ async function pollLive() {
       drawTabs();
       drawMap();
       drawLivePrices();
+      drawLinks();
+      drawLinkNow();
       if (live.time !== before?.time && state.view === 'prices' && state.chart === 'price' && !busy()) render();
     });
     delay = nextPoll(live, nemNow());
@@ -882,8 +984,8 @@ async function pollLive() {
 async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
-  $('h1').textContent = TITLES[state.view];
-  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  $('h1').textContent = state.link ? `${regionName(LINKS[state.link].from)} – ${regionName(LINKS[state.link].to)} flow` : TITLES[state.view];
+  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links'].includes(state.view) || (state.view === 'prices' && !state.chart);
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === `#${PARENTS[state.view]?.[0] ?? state.view}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -906,9 +1008,10 @@ function navigate() {
   const [view, region, chart, market] = location.hash.slice(1).split('/');
   const next = VIEWS[view] ? view : 'home';
   const nextStation = next === 'stations' && chart ? decodeURIComponent(chart) : '';
+  const nextLink = next === 'links' && LINKS[region] ? region : '';
   // Prices start with an overview, and picking a region there opens a chart
   const nextChart = next === 'prices' && TABS.includes(region) ? (CHARTS[chart] ? chart : 'price') : '';
-  if (next !== state.view || nextChart !== state.chart || nextStation !== state.station || !main.childElementCount) {
+  if (next !== state.view || nextChart !== state.chart || nextStation !== state.station || nextLink !== state.link || !main.childElementCount) {
     state.day = null;
     state.zoom = null;
     state.shown.clear();
@@ -920,6 +1023,7 @@ function navigate() {
   state.view = next;
   state.chart = nextChart;
   state.station = nextStation;
+  state.link = nextLink;
   if (MARKETS.some(([id]) => id === market)) state.market = market;
   else if (nextChart) state.market = 'ENERGY';
   if (TABS.includes(region)) state.region = region;

@@ -38,9 +38,11 @@ export function physicalRun(rows) {
   return intervened.length ? intervened : rows;
 }
 
-/** Import limits are signed the same way as flow. */
+/** Within about 1 MW of either limit. Import limits are signed the same way as flow. */
 export const isAtLimit = (flow, exportLimit, importLimit) =>
-  Math.abs(flow) >= 1 && (flow >= exportLimit - 0.5 || flow <= importLimit + 0.5);
+  Math.abs(flow) >= 1 && (flow >= exportLimit - 1 || flow <= importLimit + 1);
+
+export const summariseLink = (flow, high, low) => ({ flow, high, low, atLimit: isAtLimit(flow, high, low) });
 
 export function summariseDispatch(tables) {
   const prices = byRegion(pricingRun(tables['DISPATCH.PRICE']));
@@ -60,22 +62,15 @@ export function summariseDispatch(tables) {
   }
   const links = {};
   for (const row of physicalRun(tables['DISPATCH.INTERCONNECTORRES'])) {
-    const flow = +row.MWFLOW;
-    links[row.INTERCONNECTORID] = { flow, atLimit: isAtLimit(flow, +row.EXPORTLIMIT, +row.IMPORTLIMIT) };
+    links[row.INTERCONNECTORID] = summariseLink(+row.MWFLOW, +row.EXPORTLIMIT, +row.IMPORTLIMIT);
   }
   const time = parseTime(tables['DISPATCH.PRICE'][0].SETTLEMENTDATE);
   return { time, detailTime: time, regions, links };
 }
 
-export async function loadDispatch() {
-  return summariseDispatch(
-    await readLatest('DispatchIS_Reports', [
-      'DISPATCH.PRICE',
-      'DISPATCH.REGIONSUM',
-      'DISPATCH.INTERCONNECTORRES',
-    ]),
-  );
-}
+const DISPATCH = ['DISPATCH.PRICE', 'DISPATCH.REGIONSUM', 'DISPATCH.INTERCONNECTORRES'];
+
+export const loadDispatch = () => readLatest('DispatchIS_Reports', DISPATCH, summariseDispatch);
 
 /** {region: [[time, price]]} for the next hour in 5 minute steps. */
 export async function loadHourAhead(market = 'ENERGY') {
@@ -190,6 +185,13 @@ export async function loadBalance(onProgress) {
   if (latest && !names.includes(latest)) names.push(latest);
   const reports = await readAll(folder, names, ['DISPATCH.REGIONSUM'], onProgress);
   return reports.map(summariseBalance).sort((a, b) => a.time - b.time);
+}
+
+/** Every dispatch after `from`, up to and including `to`, oldest first. */
+export async function loadDispatchSpan(from, to, onProgress) {
+  const names = await listSpan('DispatchIS_Reports', 'DISPATCHIS_', from, to, 5 * MINUTE);
+  const history = await readAll('DispatchIS_Reports', names, DISPATCH, onProgress, summariseDispatch);
+  return history.sort((a, b) => a.time - b.time);
 }
 
 /** {region: [[time, $]]} running seven day totals, each half hour since yesterday began. */

@@ -588,6 +588,33 @@ test('forecast accuracy compares the three forecasts', async ({ page }) => {
   expect(requests - before).toBeLessThan(10);
 });
 
+test('interconnectors show direction, limits and flows against price', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('main').getByRole('link', { name: 'Interconnectors' }).click();
+  await expect(page.locator('#tabs')).toBeHidden();
+  await expect(page.locator('.updated')).toHaveText('Dispatch interval 22/12/2026 17:10, 1 at limit');
+  const cards = page.locator('.flows .card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveText(/VIC → SA\s*110MW\s*Heywood · V-SA\s*At limitAgainst price.*VIC \$297\.57\s*SA -\$7\.01/s);
+  await expect(cards.last()).toHaveText(/QLD → NSW\s*442MW/);
+  await expect(cards.last()).not.toContainText('limit');
+  await cards.first().click();
+  await expect(page.locator('h1')).toHaveText('VIC – SA flow');
+  await expect(page.locator('.said')).toContainText('110 MW from VIC to SA');
+  await expect(page.locator('.said')).toContainText('moving to the cheaper region');
+  await expect(page.locator('.chart').first().locator('.band, .span')).toHaveCount(2);
+  await expect(page.locator('.chart.prices .line')).toHaveCount(2);
+  await page.getByRole('link', { name: '‹ All interconnectors' }).click();
+  await expect(cards).toHaveCount(2);
+});
+
+test('tapping an interconnector on the map opens it', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();
+  await expect(page.locator('h1')).toHaveText('NSW – QLD flow');
+  await expect(page.locator('.said')).toContainText('442 MW from QLD to NSW');
+});
+
 test('icons stay small, whatever they are called', async ({ page }) => {
   for (const view of ['home', 'demand', 'supply']) {
     await page.goto(`/#${view}`);
@@ -598,9 +625,9 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });

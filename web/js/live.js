@@ -4,7 +4,7 @@
 // first or be throttling, so both are asked. Only NEMWeb has the detail: demand, wind,
 // solar and cumulative prices.
 import { PROXY } from '../config.js';
-import { MARKETS, REGIONS, isAtLimit, loadDispatch } from './data.js';
+import { MARKETS, REGIONS, loadDispatch, summariseLink } from './data.js';
 import { MINUTE, nemNow, parseTime } from './time.js';
 
 const TIMEOUT = 5000;
@@ -37,7 +37,7 @@ export function summariseDashboard({ data }) {
       scheduled: row.scheduledGeneration,
     };
     for (const { name, value, exportlimit, importlimit } of JSON.parse(row.interconnectorFlows)) {
-      links[name] = { flow: value, atLimit: isAtLimit(value, exportlimit, importlimit) };
+      links[name] = summariseLink(value, exportlimit, importlimit);
     }
   }
   // Regions could briefly disagree while AEMO updates, so claim only the oldest
