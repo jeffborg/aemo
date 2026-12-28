@@ -18,6 +18,7 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
 | Notices | `Market_Notice` |
 | Interconnectors | Dashboard API and `DispatchIS_Reports` |
+| Binding constraints | `DispatchIS_Reports` |
 | Forecast accuracy | `Operational_Demand/ACTUAL_DAILY`, `Operational_Demand/FORECAST_HH` |
 | Stations | `Dispatch_SCADA`, `TradingIS_Reports`, `Public_Prices` |
 | Region summary | `DispatchIS_Reports`, `TradingIS_Reports`, `Public_Prices` |
@@ -60,6 +61,12 @@ The proxy address is in `web/config.js`. Add `?proxy=http://localhost:8787` to t
 
 ```bash
 python3 tools/build_units.py
+```
+
+`web/constraints.json` holds AEMO's descriptions of the constraints that have limited dispatch, from its monthly archive. New ones show only their code until this is run again. It downloads about 400 MB:
+
+```bash
+python3 tools/build_constraints.py
 ```
 
 ## Previous version

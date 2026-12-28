@@ -180,9 +180,9 @@ nav a[aria-current] { color: #fff; }
 .stations span { flex: 1; overflow-wrap: anywhere; }
 .stations small { display: block; }
 .stations b { white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
-.flows { display: grid; gap: 8px; padding: 8px 10px 0; }
-.flows .card { display: grid; gap: 5px; padding: 9px 14px; color: inherit; text-align: left; text-decoration: none; }
-.flows b { font-weight: 500; }
+.flows, .limits { display: grid; gap: 8px; padding: 8px 10px 0; }
+.flows .card, .limits .card { display: grid; gap: 5px; padding: 9px 14px; color: inherit; text-align: left; text-decoration: none; }
+.flows b, .limits b { font-weight: 500; }
 .flows + .note { padding: 10px 16px; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 1.5em; font-variant-numeric: tabular-nums; }
 .track { position: relative; height: 14px; background: linear-gradient(var(--rule), var(--rule)) center / 100% 4px no-repeat; }
@@ -196,6 +196,9 @@ nav a[aria-current] { color: #fff; }
 .badge.against { background: var(--against); border-color: var(--against); color: #15191e; font-weight: 500; }
 .said { display: grid; gap: 6px; justify-items: start; margin: 10px 10px 0; padding: 12px 14px; text-align: left; }
 .said p { color: var(--muted); font-size: .92rem; }
+.extra .said { margin: 0; color: inherit; text-decoration: none; }
+.limits span { overflow-wrap: anywhere; }
+.data-table .limits { padding: 0; }
 dialog {
   width: min(560px, 100vw - 32px); max-height: calc(100dvh - 48px); padding: 0;
   background: var(--card); color: var(--text); border: 0; border-radius: 5px; box-shadow: 0 4px 24px #0008; touch-action: pan-y;

@@ -608,6 +608,20 @@ test('interconnectors show direction, limits and flows against price', async ({ 
   await expect(cards).toHaveCount(2);
 });
 
+test('binding constraints are explained, and linked to the interconnector they limit', async ({ page }) => {
+  await page.goto('/#links/V-SA');
+  await expect(page.locator('.extra .said')).toHaveText(/What set the limit at 17:10\s*Gunnedah to Tamworth: it was as full as it can safely run\.\s*N>NIL_969/);
+  await page.locator('main').getByRole('link', { name: 'All binding constraints' }).click();
+  await expect(page.locator('h1')).toHaveText('Binding constraints');
+  await expect(page.locator('nav a[aria-current]')).toHaveText('Home');
+  const cards = page.locator('main > .limits .card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveText(/Gunnedah to Tamworth\s*\$1,083\.33\/MWh.*This set the VIC – SA limit\./s);
+  await expect(cards.last()).toHaveText(/NEW<b>ONE\s*\$50\.00\/MWh\s*No description on file/);
+  await page.getByText('2 more, 1 of them for frequency control').click();
+  await expect(page.locator('.extra .card').first()).toHaveText(/SVML_ZERO\s*Over the cap/);
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();
@@ -625,9 +639,9 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });
