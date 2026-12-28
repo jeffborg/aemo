@@ -183,7 +183,8 @@ export function drawChart(root, options) {
     marks.append(svg('rect', { x: x(from), width: Math.max(x(to) - x(from), 1), y: MARGIN.top, height: inner.h, fill: spans.color, class: 'span' }));
   }
   if (band?.points.length) marks.append(area(band.points, band.color, 'band'));
-  for (const layer of visible.length ? layers : []) marks.append(area(layer.points, layer.series.color, 'layer'));
+  const areas = new Map((visible.length ? layers : []).map((layer) => [layer.series, area(layer.points, layer.series.color, 'layer')]));
+  marks.append(...areas.values());
   if (!stacked) {
     for (const s of visible) {
       for (const { points, dashed } of splitDashed(s)) {
@@ -231,10 +232,14 @@ export function drawChart(root, options) {
     cursor.setAttribute('x2', x(time));
     cursor.setAttribute('visibility', 'visible');
     readings.replaceChildren();
+    // The stacked area being pointed at, if any
+    const py = ((event.clientY - box.top) / box.height) * height;
+    const pointed = layers.find(({ points }) => points.some(([t, bottom, top]) => t === time && py <= y(bottom) && py > y(top)))?.series;
+    for (const [s, node] of areas) node.classList.toggle('faded', Boolean(pointed) && s !== pointed);
     tip.replaceChildren(html('strong', '', formatDateTime(time)));
-    const add = (name, color, text) => {
-      const row = html('div', 'tip-row');
-      const swatch = html('i');
+    const add = (name, color, text, isPointed) => {
+      const row = html('div', isPointed ? 'tip-row pointed' : 'tip-row');
+      const swatch = html('i', stacked ? 'block' : '');
       swatch.style.background = color;
       row.append(swatch, html('span', '', name), html('b', '', text));
       tip.append(row);
@@ -244,7 +249,7 @@ export function drawChart(root, options) {
       const value = lookup.get(s).get(time);
       if (value === undefined) continue;
       total += value;
-      add(s.name, s.color, format(value));
+      add(s.name, s.color, format(value), s === pointed);
       if (!stacked) readings.append(svg('circle', { cx: x(time), cy: y(Math.min(Math.max(value, low), high)), r: 4, fill: s.color, class: 'dot' }));
     }
     if (stacked) add('Total', 'transparent', format(total));
@@ -259,6 +264,7 @@ export function drawChart(root, options) {
     tip.hidden = true;
     cursor.setAttribute('visibility', 'hidden');
     readings.replaceChildren();
+    for (const node of areas.values()) node.classList.remove('faded');
   };
   // Touches are handled with the zoom gestures, which share the same fingers
   const ifMouse = (action) => (event) => event.pointerType === 'mouse' && action(event);
