@@ -31,7 +31,7 @@ async function ask(known) {
 }
 
 test('the dashboard and NEMWeb agree on what both have', async () => {
-  const { detailTime, ...dispatch } = await loadDispatch();
+  const { detailTime, ...dispatch } = structuredClone(await loadDispatch());
   for (const region of Object.values(dispatch.regions)) for (const key of ['demand', 'wind', 'solar', 'cumulative']) delete region[key];
   assert.deepEqual(summariseDashboard(dashboard()), dispatch);
 });

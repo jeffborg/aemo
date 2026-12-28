@@ -33,14 +33,21 @@ export function niceTicks(min, max, count = 6) {
 
 const linePath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 
-function drawLegend(root, { series, band, stacked, onToggle }) {
-  if (series.length < 2 && !band) return;
+function drawLegend(root, { series, band, spans, stacked, onToggle }) {
+  if (series.length < 2 && !band && !spans?.ranges.length) return;
   const legend = html('div', 'legend');
   if (band) {
     const item = html('span', 'key');
     const swatch = html('i', 'block');
     swatch.style.background = band.color;
     item.append(swatch, band.name);
+    legend.append(item);
+  }
+  if (spans?.name && spans.ranges.length) {
+    const item = html('span', 'key');
+    const swatch = html('i', 'block');
+    swatch.style.background = spans.color;
+    item.append(swatch, spans.name);
     legend.append(item);
   }
   for (const s of series) {
@@ -63,12 +70,14 @@ const charts = new WeakMap(); // root -> what its gestures need, updated on ever
 /**
  * series: [{ id, name, color, points: [[time, value]], hidden }]
  * band:   { name, short, color, points: [[time, low, high]] }
+ * spans:  { name, color, ranges: [[from, to]] } stretches of time to shade
+ * axis:   how to write the value axis, if not like `format`
  * clip:   [low, high] limits for the value axis; lines run off the plot beyond them
  * zoom:   [from, to] to show part of start..end; onZoom hears about changes
  * stacked: draw the series as stacked areas, first at the bottom
  */
 export function drawChart(root, options) {
-  const { series, band, stacked = false, clip = [-Infinity, Infinity], now, format, label, onToggle } = options;
+  const { series, band, spans, stacked = false, clip = [-Infinity, Infinity], now, format, axis = format, label, onToggle } = options;
   const limits = [options.start, options.end];
   const [start, end] = options.zoom ?? limits;
   root.replaceChildren();
@@ -133,7 +142,7 @@ export function drawChart(root, options) {
   for (const tick of ticks) {
     canvas.append(
       svg('line', { x1: MARGIN.left, x2: width - MARGIN.right, y1: y(tick), y2: y(tick), class: tick === 0 ? 'axis' : 'grid' }),
-      svg('text', { x: MARGIN.left - 8, y: y(tick) + 4, 'text-anchor': 'end' }, format(tick)),
+      svg('text', { x: MARGIN.left - 8, y: y(tick) + 4, 'text-anchor': 'end' }, axis(tick)),
     );
   }
   const spacing = [0.25, 0.5, 1, 2, 3, 4, 6, 12, 24, 48, 96, 168].find((h) => ((end - start) / HOUR / h) * 52 <= inner.w) * HOUR;
@@ -157,6 +166,9 @@ export function drawChart(root, options) {
   clipPath.append(svg('rect', { x: MARGIN.left, y: MARGIN.top, width: inner.w, height: inner.h }));
   const marks = svg('g', { 'clip-path': 'url(#plot-area)' });
   canvas.append(clipPath, marks);
+  for (const [from, to] of spans?.ranges ?? []) {
+    marks.append(svg('rect', { x: x(from), width: Math.max(x(to) - x(from), 1), y: MARGIN.top, height: inner.h, fill: spans.color, class: 'span' }));
+  }
   if (band?.points.length) marks.append(area(band.points, band.color, 'band'));
   for (const layer of visible.length ? layers : []) marks.append(area(layer.points, layer.series.color, 'layer'));
   if (!stacked) {
