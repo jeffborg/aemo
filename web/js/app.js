@@ -18,6 +18,7 @@ import {
   loadRecentPrices,
   loadReserve,
   loadSupply,
+  loadThreshold,
   regionName,
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
@@ -321,6 +322,39 @@ function drawPart(part, { title, basis, chart, content, asAt }) {
   );
 }
 
+let threshold; // the seven day total that triggers a price cap, once loaded
+
+/** Look up the cap trigger if it isn't known yet, then redraw what uses it. Screens do without it until then. */
+async function updateThreshold() {
+  if (threshold) return;
+  try {
+    threshold = await loadThreshold();
+    drawLivePrices();
+    drawCap();
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+/** How close a region's energy prices are to being capped, in percent. */
+const capShare = (id) => (threshold && live?.detailTime ? (live.regions[id].cumulative.ENERGY / threshold) * 100 : undefined);
+
+/** Every region's seven day energy total against the cap trigger. */
+function drawCap() {
+  if (!$('.cap') || capShare(REGIONS[0]) === undefined) return;
+  $('.cap').hidden = false;
+  const bar = (id) => {
+    const share = capShare(id);
+    const level = share >= 80 ? 'high' : share >= 50 ? 'raised' : '';
+    return `<div class="row"><span>${regionName(id)}</span><span class="meter ${level}"><i style="width:${Math.max(0, Math.min(share, 100))}%"></i></span><b>${share.toFixed(1)}%</b></div>`;
+  };
+  setHtml(
+    $('.cap'),
+    `<h3>Seven day energy total, as a share of AEMO's cap trigger</h3>${REGIONS.map(bar).join('')}
+    <small>AEMO caps a region's prices when its last seven days of 5 minute prices add up to ${dollars(threshold).replace('.00', '')}. As at ${formatDateTime(live.detailTime)}.</small>`,
+  );
+}
+
 /** The parts that follow the live dispatch. */
 function drawLivePrices() {
   if (!$('[data-part]')) return;
@@ -333,9 +367,11 @@ function drawLivePrices() {
   });
   drawPart('cumulative', {
     title: `Current cumulative price – ${marketName()}`,
-    basis: 'Last seven days',
+    basis: market === 'ENERGY' && threshold ? "Last seven days, and share of AEMO's cap trigger" : 'Last seven days',
     chart: 'cumulative',
-    content: (id) => `<p>${live?.detailTime ? shortDollars(live.regions[id].cumulative[market]) : '…'}</p>`,
+    content: (id) => `<p>${live?.detailTime ? shortDollars(live.regions[id].cumulative[market]) : '…'}</p>${
+      market === 'ENERGY' && capShare(id) !== undefined ? `<p class="minor">${capShare(id).toFixed(1)}%</p>` : ''
+    }`,
     asAt: live?.detailTime ? `Last updated: ${formatDateTime(live.detailTime)}` : 'Loading…',
   });
 }
@@ -370,6 +406,7 @@ async function renderPriceOverview(isCurrent) {
   }
   $('select').value = market;
   drawLivePrices();
+  updateThreshold();
 
   // Each part appears as soon as it can, and one failing leaves the others alone
   const fill = async (part, details, load) => {
@@ -406,9 +443,13 @@ async function renderPriceOverview(isCurrent) {
   ]);
 }
 
+const CAP = '<div class="card cap" hidden></div>';
+
 async function renderCumulative(isCurrent) {
   const today = startOfDay(nemNow());
-  chartPage(`${scope()} cumulative ${marketName()} price ($)`);
+  chartPage(`${scope()} cumulative ${marketName()} price ($)`, state.market === 'ENERGY' ? CAP : '');
+  drawCap();
+  updateThreshold();
   const points = await loadCumulative(today, state.market);
   if (!isCurrent()) return;
   if (live?.detailTime) {
@@ -429,7 +470,7 @@ async function renderCumulative(isCurrent) {
     series: regionSeries(points),
     onToggle: toggle,
   });
-  $('.extra').innerHTML = '<p class="note">The sum of the last seven days of 5 minute prices, before any price cap was applied. AEMO caps prices when it passes a set threshold.</p>';
+  $('.extra').innerHTML = '<p class="note">The sum of the last seven days of 5 minute prices, before any price cap was applied.</p>';
 }
 
 async function renderAverages(isCurrent) {
@@ -475,10 +516,12 @@ function drawGrid() {
 
 async function renderGrid() {
   if (!$('.grid-table')) {
-    main.innerHTML = `${backLink()}<p class="updated">Loading…</p><table class="grid-table"></table>
+    main.innerHTML = `${backLink()}<p class="updated">Loading…</p><table class="grid-table"></table>${CAP}
       <div class="extra"><p class="note">Tap a price for its chart. Shaded rows are the markets where regions differ. Raise and lower are the frequency control (FCAS) markets.</p></div>`;
   }
   drawGrid();
+  drawCap();
+  updateThreshold();
 }
 
 const renderPrices = (isCurrent) => (CHARTS[state.chart] ?? renderPriceOverview)(isCurrent);
@@ -1028,6 +1071,7 @@ async function pollLive() {
       drawMap();
       drawLivePrices();
       drawGrid();
+      drawCap();
       drawLinks();
       drawLinkNow();
       if (live.time !== before?.time && state.view === 'prices' && state.chart === 'price' && !busy()) render();

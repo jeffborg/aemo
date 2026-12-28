@@ -635,6 +635,25 @@ test('all markets show in one grid, and open their charts', async ({ page }) => 
   await expect(page.locator('.chart-title')).toHaveText('SA Raise regulation price ($/MWh)');
 });
 
+test('cumulative prices show how close each region is to a price cap', async ({ page }) => {
+  await page.goto('/#grid');
+  const row = (name) => page.locator('.cap .row', { hasText: name });
+  await expect(row('SA')).toContainText('85.6%');
+  await expect(row('SA').locator('.meter')).toHaveClass(/high/);
+  await expect(row('VIC').locator('.meter')).toHaveClass(/raised/);
+  await expect(row('TAS').locator('.meter')).not.toHaveClass(/high|raised/);
+  await expect(page.locator('.cap')).toContainText('add up to $1,250,000');
+  await page.goto('/#prices');
+  await expect(part(page, 'cumulative')).toContainText('85.6%');
+  await page.locator('select').selectOption('Raise regulation');
+  await expect(part(page, 'cumulative')).not.toContainText('%');
+  await page.goto('/#prices/SA1/cumulative/ENERGY');
+  await expect(row('SA')).toContainText('85.6%');
+  await page.goto('/#prices/SA1/cumulative/RAISEREG');
+  await expect(page.locator('.plot')).toBeVisible();
+  await expect(page.locator('.cap')).toHaveCount(0);
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();

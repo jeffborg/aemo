@@ -202,6 +202,11 @@ export async function loadCumulative(day, market) {
   return pointsByRegion(pricingRun(reports.flatMap((r) => r['DISPATCH.PRICE'])), 'SETTLEMENTDATE', cumulativeColumn(market));
 }
 
+const threshold = (tables) => +tables['TRADING.CUMULATIVE_PRICE'][0].CUMULATIVE_PRICE_THRESHOLD;
+
+/** The seven day energy total, in dollars, at which AEMO caps prices. It changes each July. */
+export const loadThreshold = () => readLatest('Trading_Cumulative_Price', ['TRADING.CUMULATIVE_PRICE'], threshold);
+
 /** What a day's averages are worked out from: {region: { intervals, demand, sums }}. */
 export function totalPrices(tables) {
   const totals = {};
