@@ -23,6 +23,7 @@ import {
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
 import { PRICE_CAP, loadConstraints, loadLimitReason } from './constraints.js';
+import { loadForecastRange } from './forecasts.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
@@ -35,13 +36,13 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets', forecasts: 'Forecasts against actual' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], forecasts: ['prices', 'Prices'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
-const ONE_REGION = ['reserve', 'summary'];
+const ONE_REGION = ['reserve', 'summary', 'forecasts'];
 // How many days back each report folder goes
-const HISTORY_DAYS = { demand: 58, prices: 13 };
+const HISTORY_DAYS = { demand: 58, prices: 13, forecasts: 13 };
 // How many market notices to show at a time
 const NOTICE_PAGE = 30;
 // What the prices view can chart, once a region is picked
@@ -51,7 +52,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, zoom: null, notices: NOTICE_PAGE, station: '', link: '', search: '', fuel: '' };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, zoom: null, notices: NOTICE_PAGE, station: '', link: '', kind: 'price', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -220,7 +221,7 @@ function backLink() {
 
 /** Tabs, heading and chart holder shared by the chart views. Kept across refreshes. */
 function chartPage(title, controls = '', intro = '') {
-  const key = [state.view, activeRegion(), state.chart, state.station, state.link, state.market, viewDay()].join('/');
+  const key = [state.view, activeRegion(), state.chart, state.station, state.link, state.kind, state.market, viewDay()].join('/');
   if (main.dataset.key !== key) {
     main.dataset.key = key;
     main.innerHTML = `${backLink()}${intro}<h2 class="chart-title"></h2><p class="updated">Loading…</p>
@@ -294,7 +295,8 @@ async function renderDemand(isCurrent) {
   $('.extra').innerHTML = `<p class="note">Day ahead is AEMO's forecast issued around midday the day before.${
     region === 'NEM' ? ' The NEM band adds up the regional 10% and 90% levels, so it is slightly wider than a true NEM-wide interval.' : ''
   }</p>
-  <p class="more"><a class="button" href="#accuracy/${region}">${icon('chart')} Forecast accuracy</a></p>`;
+  <p class="more"><a class="button" href="#accuracy/${region}">${icon('chart')} Forecast accuracy</a>
+    <a class="button" href="#forecasts/${region}/demand">${icon('chart')} Forecasts through the day</a></p>`;
 }
 
 const noForecast = Object.fromEntries(REGIONS.map((id) => [id, []]));
@@ -605,6 +607,7 @@ async function renderPriceChart(isCurrent) {
       <tbody>${REGIONS.map((id) => `<tr><th>${regionName(id)}</th>${stats(id)}</tr>`).join('')}</tbody>
     </table></div>
     ${today ? '<p class="note">Prices to the right of the dashed line are AEMO forecasts.</p>' : ''}
+    ${market === 'ENERGY' ? `<p class="more"><a class="button" href="#forecasts/${region}/price">${icon('chart')} Forecasts through the day</a></p>` : ''}
     <section class="events"></section>`;
 
   if (!state.marks) return;
@@ -717,6 +720,67 @@ async function renderAccuracy(isCurrent) {
       <tbody>${LEADS.map(row).join('')}</tbody>
     </table>
     <p class="note">AEMO's middle forecast against actual operational demand, on the hour. RMSE counts large misses more heavily. Day ahead is the forecast issued around midday the day before. The 1 and 4 hour lines start a week back, and grow as this device saves more days.</p>`;
+}
+
+async function renderForecasts(isCurrent) {
+  const { kind } = state;
+  const region = activeRegion();
+  const day = viewDay();
+  const kinds = [['price', 'Price'], ['demand', 'Demand']].map(
+    ([id, name]) => `<a class="button" href="#forecasts/${region}/${id}"${id === kind ? ' aria-current="true"' : ''}>${name}</a>`,
+  );
+  chartPage(kind === 'price' ? `${scope()} energy price ($/MWh)` : `${scope()} demand`, dayPicker(), `<div class="more choice">${kinds.join('')}</div><div class="said card" hidden></div>`);
+  const points = await loadForecastRange(day, region, kind, (count, total) => {
+    if (isCurrent() && !$('.plot')) updated(`Loading ${count} of ${total} forecasts…`);
+  });
+  if (!isCurrent()) return;
+  const done = points.filter(({ actual }) => actual !== undefined);
+  updated(done.length ? `Actual ${kind} to ${formatDateTime(done.at(-1).time)}, each half hour` : 'No actual figures yet');
+  const format = kind === 'price' ? axisDollars : mw;
+  const show = kind === 'price' ? dollars : mw;
+  const off = (id) => state.shown.has(`-${id}`);
+  const line = (id, name, color, from, value) => ({ id: `-${id}`, name, color: `var(--${color})`, points: from.map((point) => [point.time, value(point)]), hidden: off(id) });
+  const ahead = points.filter(({ time }) => time > (done.at(-1)?.time ?? day));
+  drawChart($('.chart'), {
+    label: `${scope()} ${kind}, actual over the range of earlier forecasts`,
+    start: day,
+    end: day + DAY,
+    now: nemNow(),
+    zoom: state.zoom,
+    onZoom,
+    format: show,
+    axis: format,
+    band: { name: 'Range of forecasts', short: 'Range', color: 'var(--allowed)', points: points.map(({ time, low, high }) => [time, low, high]) },
+    series: [
+      { ...line('first', 'First forecast of the day', 'blue', points, ({ first }) => first), dashed: [[-Infinity, Infinity]] },
+      ...(ahead.length ? [line('latest', 'Latest forecast', 'aqua', ahead, ({ latest }) => latest)] : []),
+      line('actual', 'Actual', 'red', done, ({ actual }) => actual),
+    ],
+    onToggle: toggle,
+  });
+
+  const last = done.at(-1);
+  $('.said').hidden = !last;
+  if (last) {
+    $('.said').innerHTML = `<span class="row"><b>${formatTime(last.time)}</b><b>Actual ${show(last.actual)}</b></span>
+      <span class="row"><span>First forecast of the day</span><span>${show(last.first)}</span></span>
+      <span class="row"><span>Range across ${last.count} ${last.count === 1 ? 'forecast' : 'forecasts'}</span><span>${show(last.low).replace(' MW', '')} to ${show(last.high)}</span></span>`;
+  }
+  const count = (test) => done.filter(test).length;
+  const row = (name, test) => `<tr><th>${name}</th><td>${count(test)} of ${done.length}</td></tr>`;
+  $('.extra').innerHTML = `${
+    done.length
+      ? `<table><thead><tr><th>Actual ${kind}</th><th>Half hours</th></tr></thead><tbody>
+      ${row('Within the forecast range', ({ actual, low, high }) => actual >= low && actual <= high)}
+      ${row('Higher than every forecast', ({ actual, high }) => actual > high)}
+      ${row('Lower than every forecast', ({ actual, low }) => actual < low)}</tbody></table>`
+      : ''
+  }
+    <p class="note">AEMO updates this forecast every half hour. The range covers every one issued since midnight, so it starts narrow and has more to go on later in the day. ${
+      kind === 'price'
+        ? 'The actual price is the average of each half hour.'
+        : "This is AEMO's total demand: what large generators and imports have to supply. Rooftop solar has already lowered it, and it isn't the same as the operational demand on the Demand tab."
+    } All times are NEM time.</p>`;
 }
 
 let stations = []; // the latest reading of each, once loaded
@@ -1087,7 +1151,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid, forecasts: renderForecasts };
 
 const problems = {};
 
@@ -1174,6 +1238,7 @@ function navigate() {
   state.chart = nextChart;
   state.station = nextStation;
   state.link = nextLink;
+  state.kind = next === 'forecasts' && chart === 'demand' ? 'demand' : 'price';
   if (MARKETS.some(([id]) => id === market)) state.market = market;
   else if (nextChart) state.market = 'ENERGY';
   if (TABS.includes(region)) state.region = region;
@@ -1184,7 +1249,7 @@ $('#tabs').innerHTML = TABS.map((id) => `<button type="button" value="${id}">${i
 $('#tabs').addEventListener('click', (event) => {
   const button = event.target.closest('button'); // the tap may land on the price inside it
   if (!button) return;
-  location.hash = [state.view, button.value, ...(state.chart ? [state.chart, state.market] : [])].join('/');
+  location.hash = [state.view, button.value, ...(state.chart ? [state.chart, state.market] : []), ...(state.view === 'forecasts' ? [state.kind] : [])].join('/');
 });
 
 // Don't redraw underneath someone reading a tooltip or table

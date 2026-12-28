@@ -19,6 +19,7 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Notices | `Market_Notice` |
 | Interconnectors | Dashboard API and `DispatchIS_Reports` |
 | Binding constraints | `DispatchIS_Reports` |
+| Forecasts against actual | `PredispatchIS_Reports`, `Public_Prices`, `TradingIS_Reports`, `DispatchIS_Reports` |
 | Forecast accuracy | `Operational_Demand/ACTUAL_DAILY`, `Operational_Demand/FORECAST_HH` |
 | Stations | `Dispatch_SCADA`, `TradingIS_Reports`, `Public_Prices` |
 | Region summary | `DispatchIS_Reports`, `TradingIS_Reports`, `Public_Prices` |

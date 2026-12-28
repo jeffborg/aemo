@@ -98,13 +98,19 @@ const FOLDERS = {
   },
   PredispatchIS_Reports: {
     prefix: 'PUBLIC_PREDISPATCHIS_',
-    times: () => [TODAY + 1050 * MINUTE],
+    // Each run says $1 and 10 MW more than the one before, up to $80 and 7,000 MW in the latest
+    times: () => range(TODAY, TODAY + 1050 * MINUTE, HALF),
     csv: (t) =>
       report(
         table(
           'PREDISPATCH.REGION_PRICES',
           `REGIONID,INTERVENTION,RRP,DATETIME,${FCAS_COLUMNS}`,
-          range(t, TODAY + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, 0, r === 'VIC1' ? 17000 : 80, quoted(at), ...fcas()])),
+          range(t, TODAY + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, 0, r === 'VIC1' ? 17000 : 80 - (TODAY + 1050 * MINUTE - t) / HALF, quoted(at), ...fcas()])),
+        ),
+        table(
+          'PREDISPATCH.REGION_SOLUTION',
+          'REGIONID,INTERVENTION,TOTALDEMAND,DATETIME',
+          range(t, TODAY + DAY + 240 * MINUTE, HALF).flatMap((at) => perRegion((r) => [r, 0, 7000 - (10 * (TODAY + 1050 * MINUTE - t)) / HALF, quoted(at)])),
         ),
       ),
   },

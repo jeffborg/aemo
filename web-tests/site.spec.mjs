@@ -671,6 +671,21 @@ test('notices are marked on the price chart, and can be switched off', async ({ 
   await expect(page.locator('.line')).toHaveCount(1);
 });
 
+test('forecasts through the day show their range against the actual', async ({ page }) => {
+  await page.goto('/#prices/SA1');
+  await page.locator('main').getByRole('link', { name: 'Forecasts through the day' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA energy price ($/MWh)');
+  await expect(page.locator('#tabs').getByRole('button', { name: 'NEM' })).toBeHidden();
+  await expect(page.locator('.said')).toHaveText(/17:00\s*Actual -\$7\.01\s*First forecast of the day\s*\$45\.00\s*Range across 35 forecasts\s*\$45\.00 to \$79\.00/);
+  await expect(page.locator('.line')).toHaveCount(3);
+  await expect(page.locator('.line.dashed')).toHaveCount(1);
+  await expect(page.locator('.extra tr', { hasText: 'Lower than every' })).toContainText('26 of 26');
+  await page.locator('.choice').getByRole('link', { name: 'Demand' }).click();
+  await expect(page.locator('.said')).toHaveText(/Actual 6,800 MW.*6,650 to 6,990 MW/s);
+  await page.locator('#tabs').getByRole('button', { name: 'VIC' }).click();
+  await expect(page.locator('.chart-title')).toHaveText('VIC demand');
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();
@@ -688,7 +703,7 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
     await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', grid: '.grid-table td', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
