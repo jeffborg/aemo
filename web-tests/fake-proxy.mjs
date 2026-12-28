@@ -124,6 +124,11 @@ const FOLDERS = {
     times: () => range(TODAY - DAY + 5 * MINUTE, TODAY + 1025 * MINUTE, 5 * MINUTE),
     csv: (t) => report(table('TRADING.PRICE', `SETTLEMENTDATE,REGIONID,RRP,${FCAS_COLUMNS}`, perRegion((r) => [quoted(t), r, PRICE[r], ...fcas()]))),
   },
+  Trading_Cumulative_Price: {
+    prefix: 'PUBLIC_TRADING_CUMULATIVE_PRICE_',
+    times: () => [TODAY + 1025 * MINUTE],
+    csv: (t) => report(table('TRADING.CUMULATIVE_PRICE', 'SETTLEMENTDATE,REGIONID,CUMULATIVE_PRICE_THRESHOLD', perRegion((r) => [quoted(t), r, 1250000]))),
+  },
   Public_Prices: {
     prefix: 'PUBLIC_PRICES_',
     times: () => range(TODAY - 60 * DAY, TODAY - DAY, DAY),
