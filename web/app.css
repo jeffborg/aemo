@@ -102,12 +102,13 @@ h1 { flex: 1; font-size: 1.3rem; font-weight: 500; padding: 14px 16px; }
 #menu-button { width: 52px; height: 52px; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; }
 #menu-button .icon { width: 26px; height: 26px; }
 #menu {
-  position: absolute; z-index: 1; top: 100%; right: 8px; padding: 14px 16px;
+  position: absolute; z-index: 1; top: 100%; right: 8px; padding: 6px 16px 0;
+  /* Stops short of the bar at the bottom, and scrolls if there isn't room */
+  max-height: calc(100dvh - 128px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain;
   background: var(--card); color: var(--text); border-radius: 5px; box-shadow: 0 4px 16px #0006;
 }
 #menu > a { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--rule); color: inherit; text-decoration: none; --cut: var(--card); }
-#menu fieldset { display: flex; margin: 12px 0 0; padding: 0; border: 0; }
-#menu legend { padding: 0 0 8px; color: var(--muted); font-size: .88rem; }
+#menu fieldset { position: sticky; bottom: 0; display: flex; margin: 0; padding: 12px 0 14px; border: 0; background: var(--card); box-shadow: 0 -8px 8px var(--card); }
 #menu label { position: relative; min-width: 72px; cursor: pointer; }
 #menu input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 #menu span { display: block; padding: 10px 12px; text-align: center; border: 1px solid var(--rule); margin-left: -1px; }

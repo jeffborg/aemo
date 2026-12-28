@@ -116,6 +116,18 @@ test('menu closes on Escape, a tap elsewhere or a change of view', async ({ page
   }
 });
 
+test('the menu fits above the bottom bar on a small phone, with every link in reach', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 550 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const menu = await page.locator('#menu').boundingBox();
+  const bar = await page.locator('nav').boundingBox();
+  expect(menu.y + menu.height).toBeLessThanOrEqual(bar.y);
+  await page.getByRole('radio', { name: 'Dark' }).check();
+  await page.locator('#menu').getByRole('link').last().click();
+  await expect(page.locator('h1')).toHaveText('Week-ahead reserve');
+});
+
 test('tooltip stays on screen and shows values', async ({ page }) => {
   await page.goto('/#demand');
   const chart = page.locator('.plot svg');
