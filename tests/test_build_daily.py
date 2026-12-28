@@ -1,0 +1,65 @@
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from tools import build_daily
+
+UNITS = {"SF1": ["solar", "NSW1", "Sunny", 100], "SF2": ["solar", "NSW1", "Bright", 100], "BW01": ["black_coal", "NSW1", "Bayswater", 660]}
+
+
+def zipped(text):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a.CSV", text)
+    return buffer.getvalue()
+
+
+def dispatch(*rows):
+    lines = ["I,DISPATCH,UNIT_SOLUTION,6,SETTLEMENTDATE,DUID,INTERVENTION,INITIALMW,TOTALCLEARED"]
+    return zipped("\n".join(lines + [f'D,DISPATCH,UNIT_SOLUTION,6,"2026/12/{time}:00",{rest}' for time, rest in rows]) + "\n")
+
+
+class BuildDailyTests(unittest.TestCase):
+    def test_the_trading_day_runs_from_0405_to_0400(self):
+        self.assertEqual(build_daily.interval_index("20261228", "2026/12/28 04:05:00"), 0)
+        self.assertEqual(build_daily.interval_index("20261228", "2026/12/29 04:00:00"), 287)
+
+    def test_error_is_target_less_the_next_reading(self):
+        targets = build_daily.read_targets(
+            "20261228",
+            dispatch(("28 04:05", "SF1,0,50,60"), ("28 04:10", "SF1,0,45,70"), ("28 04:15", "SF1,0,90,80"), ("28 04:05", "SF2,0,10,10"), ("28 04:10", "SF2,0,12,12")),
+        )
+        found = build_daily.dispatch_errors(targets, UNITS)
+        self.assertEqual(found["series"]["NSW1|solar"][:4], [15 - 2, -20, None, None])
+        self.assertEqual(found["misses"], {"NSW1": [["SF1", 1, 70, 90], ["SF2", 0, 10, 12]]})
+
+    def test_a_gap_is_left_empty_not_zero(self):
+        targets = build_daily.read_targets("20261228", dispatch(("28 04:05", "SF1,0,50,60"), ("28 04:15", "SF1,0,90,80")))
+        self.assertEqual(set(build_daily.dispatch_errors(targets, UNITS)["series"]["NSW1|solar"]), {None})
+
+    def test_interventions_use_what_was_physically_dispatched(self):
+        for order in ((0, 1), (1, 0)):
+            rows = [("28 04:05", f"BW01,{run},300,{400 if run else 999}") for run in order]
+            self.assertEqual(build_daily.read_targets("20261228", dispatch(*rows))["BW01"][0], (300, 400))
+
+    def test_only_missing_days_are_built_and_old_ones_go(self):
+        built = []
+        reports = {"errors": (lambda day, links, units: built.append(day) or {"day": day}, ["Next_Day_Dispatch"])}
+        days = {f"202612{day:02}": "link" for day in range(1, 31)}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(build_daily, "REPORTS", reports), mock.patch.object(build_daily, "published", lambda _: days):
+            output = Path(folder)
+            (output / "errors").mkdir()
+            for day in ("20261201", "20261230"):
+                (output / "errors" / f"{day}.json").write_text("{}")
+            build_daily.update(output)
+            self.assertEqual(built, [f"202612{day:02}" for day in range(3, 30)])
+            self.assertFalse((output / "errors" / "20261201.json").exists())
+            self.assertEqual(json.loads((output / "days.json").read_text())["errors"][-1], "20261230")
+
+
+if __name__ == "__main__":
+    unittest.main()

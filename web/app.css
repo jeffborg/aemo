@@ -294,6 +294,8 @@ th:first-child, td:first-child { text-align: left; }
 thead th { color: var(--muted); font-weight: 500; }
 tbody th { font-weight: 400; }
 .total * { font-weight: 600; }
+.misses h2 { padding: 18px 0 0; font-size: 1.05rem; font-weight: 500; }
+.misses .stations { padding: 8px 0 0; }
 .events { display: grid; gap: 8px; }
 .events h2 { padding: 10px 0 0; font-size: 1.05rem; font-weight: 500; }
 .events .card { display: flex; gap: 12px; padding: 10px 14px; text-align: left; }

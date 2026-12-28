@@ -1,7 +1,7 @@
 // The site in a real browser, against the fake proxy.
 import { expect, test } from '@playwright/test';
 
-import { NOW, dashboard, respond } from './fake-proxy.mjs';
+import { NOW, dailyData, dashboard, respond } from './fake-proxy.mjs';
 
 const PROXY = '**/Reports/**';
 const DASHBOARD = '**/live';
@@ -25,6 +25,7 @@ test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: NOW });
   await page.route(PROXY, fromProxy);
   await page.route(DASHBOARD, (route) => route.fulfill({ json: summary, headers: CORS }));
+  await page.route('**/data/**', (route) => route.fulfill({ json: dailyData(route.request().url()) }));
 });
 
 const tile = (page, region) => page.locator('.region', { has: page.getByRole('heading', { name: region }) });
@@ -740,6 +741,25 @@ test('looking back to a day opens its charts, and says when there is no report',
   await expect(bar).toContainText('Mon 21/12, 17:05');
 });
 
+test('output against target shows each fuel, and the biggest misses', async ({ page }) => {
+  await page.goto('/#supply/NEM');
+  await page.locator('main').getByRole('link', { name: 'Output against target' }).click();
+  await expect(page.locator('h1')).toHaveText('Output against target');
+  await expect(page.locator('.updated')).toHaveText('Trading day from 21/12/2026 04:00 to 22/12/2026 04:00');
+  await expect(page.locator('.line')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Battery' }).click();
+  await expect(page.locator('.line')).toHaveCount(4);
+  await expect(page.locator('.extra tr', { hasText: 'Large solar' })).toHaveText(/23 MW\s*50 MW 04:05\s*10 MW 12:00/);
+  const cards = page.locator('.misses .card');
+  await expect(cards.first()).toHaveText(/Bayswater Power Station\s*BW01 · NSW · 04:05\s*Target 600 MW, ended 480 MW\s*120 MW under/);
+  await expect(cards.last()).toHaveText(/Target charging at 20 MW, ended charging at 50 MW\s*30 MW under/);
+  await page.getByLabel('Trading day').selectOption('20/12/2026');
+  await expect(page.locator('.updated')).toContainText('from 20/12/2026 04:00');
+  await page.locator('#tabs').getByRole('button', { name: 'SA' }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator('.updated')).toContainText('from 20/12/2026 04:00');
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();
@@ -757,7 +777,7 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'errors', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
     await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', grid: '.grid-table td', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
