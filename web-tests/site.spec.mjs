@@ -622,6 +622,19 @@ test('binding constraints are explained, and linked to the interconnector they l
   await expect(page.locator('.extra .card').first()).toHaveText(/SVML_ZERO\s*Over the cap/);
 });
 
+test('all markets show in one grid, and open their charts', async ({ page }) => {
+  await page.goto('/#prices');
+  await page.locator('main').getByRole('link', { name: 'All markets' }).click();
+  await expect(page.locator('h1')).toHaveText('All markets');
+  await expect(page.locator('.updated')).toHaveText('Dispatch interval 22/12/2026 17:10, $/MWh');
+  const rows = page.locator('.grid-table tbody tr');
+  await expect(rows).toHaveCount(11);
+  await expect(rows.first()).toHaveText(/Energy\s*93\.0997\.00297\.57-7\.01261\.58/);
+  await expect(page.locator('.differs')).toHaveCount(1);
+  await rows.filter({ hasText: 'Raise regulation' }).getByRole('link').nth(3).click();
+  await expect(page.locator('.chart-title')).toHaveText('SA Raise regulation price ($/MWh)');
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();
@@ -639,9 +652,9 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', grid: '.grid-table td', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });
