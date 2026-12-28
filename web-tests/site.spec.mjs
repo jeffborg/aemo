@@ -616,10 +616,10 @@ test('binding constraints are explained, and linked to the interconnector they l
   await expect(page.locator('nav a[aria-current]')).toHaveText('Home');
   const cards = page.locator('main > .limits .card');
   await expect(cards).toHaveCount(2);
-  await expect(cards.first()).toHaveText(/Gunnedah to Tamworth\s*\$1,083\.33\/MWh.*This set the VIC – SA limit\./s);
-  await expect(cards.last()).toHaveText(/NEW<b>ONE\s*\$50\.00\/MWh\s*No description on file/);
+  await expect(cards.first()).toHaveText(/Gunnedah to Tamworth\s*\$1,083 per MW.*This set the VIC – SA limit\./s);
+  await expect(cards.last()).toHaveText(/NEW<b>ONE\s*\$50 per MW\s*No description on file/);
   await page.getByText('2 more, 1 of them for frequency control').click();
-  await expect(page.locator('.extra .card').first()).toHaveText(/SVML_ZERO\s*Over the cap/);
+  await expect(page.locator('.rest .card').first()).toHaveText(/SVML_ZERO\s*Over the cap/);
 });
 
 test('all markets show in one grid, and open their charts', async ({ page }) => {
