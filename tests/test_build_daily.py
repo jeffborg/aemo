@@ -46,6 +46,49 @@ class BuildDailyTests(unittest.TestCase):
             rows = [("28 04:05", f"BW01,{run},300,{400 if run else 999}") for run in order]
             self.assertEqual(build_daily.read_targets("20261228", dispatch(*rows))["BW01"][0], (300, 400))
 
+    def test_loss_factors_are_the_ones_in_force(self):
+        header = "I,PARTICIPANT_REGISTRATION,DUDETAILSUMMARY,7,DUID,START_DATE,END_DATE,DISPATCHTYPE,REGIONID,MINIMUM_ENERGY_PRICE\n"
+        row = 'D,PARTICIPANT_REGISTRATION,DUDETAILSUMMARY,7,{},"{} 00:00:00","{} 00:00:00",{},NSW1,{}\n'
+        data = zipped(
+            header
+            + row.format("BW01", "2025/07/01", "2026/07/01", "GENERATOR", -963.7)
+            + row.format("BW01", "2026/07/01", "2999/12/31", "GENERATOR", -962.3)
+            + row.format("PUMP", "2026/07/01", "2999/12/31", "LOAD", -1000)
+        )
+        self.assertEqual(build_daily.read_loss_factors("20261228", data), {"BW01": ("NSW1", 0.9623)})
+
+    def test_the_bid_in_force_is_stacked_by_regional_price_up_to_what_was_available(self):
+        dispatched = zipped(
+            "I,DISPATCH,UNIT_SOLUTION,6,SETTLEMENTDATE,DUID,AVAILABILITY\n"
+            'D,DISPATCH,UNIT_SOLUTION,6,"2026/12/28 04:05:00",BW01,500\n'
+            'D,DISPATCH,UNIT_SOLUTION,6,"2026/12/28 04:10:00",BW01,250\n'
+            "I,DISPATCH,OFFERTRK,1,SETTLEMENTDATE,DUID,BIDTYPE,BIDOFFERDATE\n"
+            'D,DISPATCH,OFFERTRK,1,"2026/12/28 04:05:00",BW01,ENERGY,OLD\n'
+            'D,DISPATCH,OFFERTRK,1,"2026/12/28 04:10:00",BW01,ENERGY,NEW\n'
+            'D,DISPATCH,OFFERTRK,1,"2026/12/28 04:10:00",BW01,RAISEREG,OLD\n'
+        )
+        numbers = range(1, 11)
+        # $48 at a loss factor of 0.96 is $50 at the regional price, so it belongs to the next group up
+        prices = "-960,0,48,90,100,200,300,400,5000,22000"
+        bids = zipped(
+            f"I,BIDS,BIDDAYOFFER,4,DUID,OFFERDATE,DIRECTION,{','.join(f'PRICEBAND{n}' for n in numbers)}\n"
+            f"D,BIDS,BIDDAYOFFER,4,BW01,OLD,GEN,{prices}\n"
+            f"D,BIDS,BIDDAYOFFER,4,BW01,NEW,GEN,{prices}\n"
+            f"I,BIDS,BIDOFFERPERIOD_SPARSE,1,DUID,OFFERDATETIME,DIRECTION,PERIODID,PERIODIDTO,MAXAVAIL,{','.join(f'BANDAVAIL{n}' for n in numbers)}\n"
+            "D,BIDS,BIDOFFERPERIOD_SPARSE,1,BW01,OLD,GEN,1,288,400,100,50,200,0,0,0,0,0,0,300\n"
+            "D,BIDS,BIDOFFERPERIOD_SPARSE,1,BW01,NEW,GEN,1,288,660,200,0,100,0,0,0,0,0,0,300\n"
+            "D,BIDS,BIDOFFERPERIOD_SPARSE,1,BW01,NEW,LOAD,1,288,660,999,0,0,0,0,0,0,0,0,0\n"
+        )
+        stack = build_daily.bid_stack("20261228", dispatched, bids, {"BW01": ("NSW1", 0.96)})
+        self.assertEqual([group[0] for group in stack["NSW1"]], [100, 50, 200, 0, 0, 50])
+        self.assertEqual([group[1] for group in stack["NSW1"]], [200, 0, 50, 0, 0, 0])
+        self.assertEqual(sum(group[2] for group in stack["NSW1"]), 0)
+
+    def test_file_names_with_and_without_a_time(self):
+        listing = b'HREF="/a/PUBLIC_PRICES_202612280000_20261229040502.zip" HREF="/a/PUBLIC_NEXT_DAY_DISPATCH_20261227_0000000556460628.zip"'
+        with mock.patch.object(build_daily, "fetch", lambda _: listing):
+            self.assertEqual(sorted(build_daily.published("x")), ["20261227", "20261228"])
+
     def test_only_missing_days_are_built_and_old_ones_go(self):
         built = []
         reports = {"errors": (lambda day, links, units: built.append(day) or {"day": day}, ["Next_Day_Dispatch"])}

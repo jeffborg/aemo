@@ -25,7 +25,7 @@ import {
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
 import { PRICE_CAP, loadConstraints, loadLimitReason } from './constraints.js';
-import { loadDaily, loadDays, summariseErrors, tradingDay } from './daily.js';
+import { loadDaily, loadDays, summariseBids, summariseErrors, tradingDay } from './daily.js';
 import { loadForecastRange } from './forecasts.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
@@ -40,9 +40,9 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets', forecasts: 'Forecasts against actual', errors: 'Output against target' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets', forecasts: 'Forecasts against actual', errors: 'Output against target', bids: 'Generator bids' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], forecasts: ['prices', 'Prices'], errors: ['supply', 'Supply'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], forecasts: ['prices', 'Prices'], errors: ['supply', 'Supply'], bids: ['prices', 'Prices'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary', 'forecasts'];
 // How many days back each report folder goes
@@ -640,7 +640,8 @@ async function renderPriceChart(isCurrent) {
       <tbody>${REGIONS.map((id) => `<tr><th>${regionName(id)}</th>${stats(id)}</tr>`).join('')}</tbody>
     </table></div>
     ${today ? '<p class="note">Prices to the right of the dashed line are AEMO forecasts.</p>' : ''}
-    ${market === 'ENERGY' ? `<p class="more"><a class="button" href="#forecasts/${region}/price">${icon('chart')} Forecasts through the day</a></p>` : ''}
+    ${market === 'ENERGY' ? `<p class="more"><a class="button" href="#forecasts/${region}/price">${icon('chart')} Forecasts through the day</a>
+      <a class="button" href="#bids/${region}">${icon('stack')} Generator bids</a></p>` : ''}
     <section class="events"></section>`;
 
   if (!state.marks) return;
@@ -877,6 +878,49 @@ async function renderErrors(isCurrent) {
     <section class="misses"><h2>Biggest misses</h2><div class="stations">${misses.map(card).join('')}</div></section>
     <p class="note">Every 5 minutes AEMO gives each large generator a target. This is how far each fuel's total ended up from it: under means it fell short, over means it made too much. Units missing in opposite directions cancel out in a fuel's total. For a battery, under also covers charging more than its target.</p>
     <p class="note">A miss isn't always a fault. Wind and solar targets are often just a forecast of the weather, and units helping to control frequency are meant to move off target. AEMO publishes this the next morning. All times are NEM time.</p>`;
+}
+
+async function renderBids(isCurrent) {
+  const { region } = state;
+  const days = await loadDays('bids');
+  if (!isCurrent()) return;
+  const day = days.includes(state.day) ? state.day : days.at(-1);
+  const data = await loadDaily('bids', day);
+  if (!isCurrent()) return;
+  chartPage(`${scope()} generation on offer, by bid price`, `<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>${dataDayPicker(days, day)}`);
+  watchDataDay();
+  const { groups, prices, peak } = summariseBids(data, day, region);
+  const [start, end] = tradingDay(day);
+  updated(`Trading day from ${formatDateTime(start)} to ${formatDateTime(end)}`);
+  drawTogether(
+    [
+      {
+        root: $('.chart'),
+        label: `${scope()} generation on offer by bid price`,
+        stacked: true,
+        format: mw,
+        series: groups.map(({ name, points }, i) => ({ id: `-bid${i}`, name, color: `var(--bid-${i})`, points, hidden: state.shown.has(`-bid${i}`) })),
+        onToggle: toggle,
+      },
+      {
+        root: $('.chart.prices'),
+        label: `${scope()} energy price`,
+        format: axisDollars,
+        series: Object.entries(prices).map(([id, points]) => ({ id, name: regionName(id), color: REGION_COLORS[id], points })),
+      },
+    ],
+    start,
+    end,
+  );
+  const total = (value) => groups.reduce((sum, group) => sum + value(group), 0);
+  $('.extra').innerHTML = `<table>
+      <thead><tr><th>Bid price, $/MWh</th><th>Average</th>${peak ? `<th>At ${formatTime(peak.time)}</th>` : ''}</tr></thead>
+      <tbody>${groups.map(({ name, average: usual, atPeak }, i) => `<tr><th><i style="background:var(--bid-${i})"></i>${name}</th><td>${mw(usual)}</td>${peak ? `<td>${mw(atPeak)}</td>` : ''}</tr>`).join('')}
+      <tr class="total"><th>Total</th><td>${mw(total((group) => group.average))}</td>${peak ? `<td>${mw(total((group) => group.atPeak))}</td>` : ''}</tr></tbody>
+    </table>
+    ${peak ? `<p class="note">${formatTime(peak.time)} had the day's highest price: ${dollars(peak.price)} in ${regionName(peak.region)}.</p>` : ''}
+    <p class="note">Generators bid how much they'll supply at each price, and AEMO uses the cheapest first. When little is on offer at middling prices, a small change in demand can make the price jump. Below $0 means they'd rather pay than switch off.</p>
+    <p class="note">This counts what each large generator and battery had available, using the bid in force at the time. Imports aren't included, and neither is charging. Bids are adjusted for each generator's network losses, so they compare with the regional price. AEMO publishes them the next morning. All times are NEM time.</p>`;
 }
 
 let stations = []; // the latest reading of each, once loaded
@@ -1250,7 +1294,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid, forecasts: renderForecasts, errors: renderErrors };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid, forecasts: renderForecasts, errors: renderErrors, bids: renderBids };
 
 const problems = {};
 

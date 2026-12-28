@@ -26,6 +26,13 @@
   --against: #f3bb62;
   --review: #9085e9;
   --reserve: #e87ba4;
+  /* Cheapest bids first, nearest the page colour */
+  --bid-0: #659fe6;
+  --bid-1: #4788dc;
+  --bid-2: #2a70c8;
+  --bid-3: #1c5aa8;
+  --bid-4: #154583;
+  --bid-5: #0c2c57;
   --brown_coal: var(--red);
   --black_coal: var(--violet);
   --wind: var(--green);
@@ -56,6 +63,12 @@
   --flow: #6cc474;
   --bolt: #ce7ddd;
   --allowed: #3a5170;
+  --bid-0: #24559a;
+  --bid-1: #2f6fc0;
+  --bid-2: #4a8ce0;
+  --bid-3: #78abec;
+  --bid-4: #a5c8f3;
+  --bid-5: #d3e4fa;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

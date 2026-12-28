@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addUp, intervalTime, summariseErrors } from '../web/js/daily.js';
+import { addUp, groupNames, intervalTime, summariseBids, summariseErrors } from '../web/js/daily.js';
 
 const DAY = Date.UTC(2026, 11, 28);
 const DATA = {
@@ -32,4 +32,17 @@ test('errors add up across regions, with the worst of each direction', () => {
   assert.deepEqual(misses.map(({ duid }) => duid), ['B', 'A', 'C']);
   assert.deepEqual(summariseErrors(DATA, DAY, 'NSW1').misses.map(({ duid }) => duid), ['A']);
   assert.deepEqual(summariseErrors(DATA, DAY, 'TAS1'), { fuels: [], misses: [] });
+});
+
+test('price groups are named from the steps between them', () => {
+  assert.deepEqual(groupNames([0, 300, 5000]), ['Below $0', '$0 to $300', '$300 to $5,000', 'Over $5,000']);
+});
+
+test('bids add up across regions, with what was on offer at the highest price', () => {
+  const bids = { steps: [0], bands: { NSW1: [[100, 200], [50, 10]], VIC1: [[1, 2], [3, 4]] }, price: { NSW1: [90, 80], VIC1: [null, 500] } };
+  const { groups, prices, peak } = summariseBids(bids, DAY, 'NEM');
+  assert.deepEqual(peak, { time: intervalTime(DAY, 1), region: 'VIC1', price: 500 });
+  assert.deepEqual(groups.map(({ name, average, atPeak }) => [name, average, atPeak]), [['Below $0', 151.5, 202], ['Over $0', 33.5, 14]]);
+  assert.equal(prices.VIC1.length, 1);
+  assert.equal(summariseBids(bids, DAY, 'NSW1').peak.price, 90);
 });

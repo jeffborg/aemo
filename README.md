@@ -21,6 +21,7 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Binding constraints | `DispatchIS_Reports` |
 | Forecasts against actual | `PredispatchIS_Reports`, `Public_Prices`, `TradingIS_Reports`, `DispatchIS_Reports` |
 | Output against target | `Next_Day_Dispatch`, boiled down once a day |
+| Generator bids | `Next_Day_Offer_Energy_SPARSE`, `Next_Day_Dispatch` and `Public_Prices`, boiled down once a day |
 | Forecast accuracy | `Operational_Demand/ACTUAL_DAILY`, `Operational_Demand/FORECAST_HH` |
 | Stations | `Dispatch_SCADA`, `TradingIS_Reports`, `Public_Prices` |
 | Region summary | `DispatchIS_Reports`, `TradingIS_Reports`, `Public_Prices` |
@@ -75,7 +76,7 @@ python3 tools/build_constraints.py
 
 ### Daily data
 
-AEMO's next-day files are too big for a phone (128 MB unzipped), so `.github/workflows/daily.yml` boils each day down to about 20 KB and commits it to `web/data`, keeping 28 days. Cloudflare then publishes it with the site. To run it by hand:
+AEMO's next-day files are too big for a phone (up to 330 MB unzipped), so `.github/workflows/daily.yml` boils each day down to about 65 KB and commits it to `web/data`, keeping 28 days. Cloudflare then publishes it with the site. To run it by hand:
 
 ```bash
 python3 -m tools.build_daily

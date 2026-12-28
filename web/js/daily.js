@@ -63,3 +63,33 @@ export function summariseErrors({ series, misses }, day, region) {
       .slice(0, 10),
   };
 }
+
+const amount = (value) => `$${value.toLocaleString('en-AU')}`;
+
+/** Names for the price groups between steps: "Below $0", "$0 to $50", "Over $5,000". */
+export const groupNames = (steps) => [`Below ${amount(steps[0])}`, ...steps.slice(1).map((step, i) => `${amount(steps[i])} to ${amount(step)}`), `Over ${amount(steps.at(-1))}`];
+
+/**
+ * What was on offer in a region, or 'NEM': { groups, prices, peak }.
+ * groups: [{ name, points: [[time, MW]], average, atPeak }], cheapest first.
+ * prices: {region: [[time, price]]}. peak: { time, region, price }, the highest of those.
+ */
+export function summariseBids({ steps, bands, price }, day, region) {
+  const regions = (region === 'NEM' ? REGIONS : [region]).filter((id) => bands[id]);
+  const prices = Object.fromEntries(
+    regions.map((id) => [id, (price[id] ?? []).map((value, i) => [intervalTime(day, i), value]).filter(([, value]) => value !== null)]),
+  );
+  const peak = Object.entries(prices)
+    .flatMap(([id, points]) => points.map(([time, value]) => ({ time, region: id, price: value })))
+    .reduce((a, b) => (!a || b.price > a.price ? b : a), undefined);
+  const groups = groupNames(steps).map((name, group) => {
+    const points = addUp(regions.map((id) => bands[id][group])).map((value, i) => [intervalTime(day, i), value]);
+    return {
+      name,
+      points,
+      average: points.reduce((sum, [, value]) => sum + value, 0) / points.length,
+      atPeak: points.find(([time]) => time === peak?.time)?.[1],
+    };
+  });
+  return { groups, prices, peak };
+}
