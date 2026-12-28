@@ -34,9 +34,9 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary'];
 // How many days back each report folder goes
@@ -361,7 +361,7 @@ async function renderPriceOverview(isCurrent) {
   const { market } = state;
   if (main.dataset.key !== 'overview') {
     main.dataset.key = 'overview';
-    main.innerHTML = `<div class="controls"><label>Market <select>${MARKETS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label></div>
+    main.innerHTML = `<div class="controls"><label>Market <select>${MARKETS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label><a class="button" href="#grid">${icon('price')} All markets</a></div>
       ${PARTS.map((part) => `<section class="outlook" data-part="${part}"></section>`).join('')}`;
     $('select').addEventListener('change', (event) => {
       state.market = event.target.value;
@@ -451,6 +451,34 @@ async function renderAverages(isCurrent) {
   $('.extra').innerHTML = `<p class="note">Each point covers the 24 hours before it, as trading days end at 04:00.${
     market === 'ENERGY' ? ' Prices are weighted by demand.' : ''
   }</p>`;
+}
+
+const shortMarket = (name) => name.replace('regulation', 'reg').replace(/ seconds?$/, 's').replace(/ minutes$/, 'm');
+
+function drawGrid() {
+  if (!$('.grid-table') || !live) return;
+  updated(`Dispatch interval ${formatDateTime(live.time)}, $/MWh`);
+  const cell = (market) => (id) => {
+    const value = live.regions[id].prices[market];
+    const text = value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `<td${value < 0 ? ' class="negative"' : ''}><a href="#prices/${id}/price/${market}">${text}</a></td>`;
+  };
+  const row = ([market, name]) => {
+    const differs = new Set(REGIONS.map((id) => live.regions[id].prices[market].toFixed(2))).size > 1;
+    return `<tr${differs ? ' class="differs"' : ''}><th scope="row"><span class="sr">${name}</span><span aria-hidden="true">${shortMarket(name)}</span></th>${REGIONS.map(cell(market)).join('')}</tr>`;
+  };
+  setHtml(
+    $('.grid-table'),
+    `<thead><tr><th>Market</th>${REGIONS.map((id) => `<th>${regionName(id)}</th>`).join('')}</tr></thead><tbody>${MARKETS.map(row).join('')}</tbody>`,
+  );
+}
+
+async function renderGrid() {
+  if (!$('.grid-table')) {
+    main.innerHTML = `${backLink()}<p class="updated">Loading…</p><table class="grid-table"></table>
+      <div class="extra"><p class="note">Tap a price for its chart. Shaded rows are the markets where regions differ. Raise and lower are the frequency control (FCAS) markets.</p></div>`;
+  }
+  drawGrid();
 }
 
 const renderPrices = (isCurrent) => (CHARTS[state.chart] ?? renderPriceOverview)(isCurrent);
@@ -973,7 +1001,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid };
 
 const problems = {};
 
@@ -999,6 +1027,7 @@ async function pollLive() {
       drawTabs();
       drawMap();
       drawLivePrices();
+      drawGrid();
       drawLinks();
       drawLinkNow();
       if (live.time !== before?.time && state.view === 'prices' && state.chart === 'price' && !busy()) render();
@@ -1017,7 +1046,7 @@ async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
   $('h1').textContent = state.link ? `${regionName(LINKS[state.link].from)} – ${regionName(LINKS[state.link].to)} flow` : TITLES[state.view];
-  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links', 'constraints'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links', 'constraints', 'grid'].includes(state.view) || (state.view === 'prices' && !state.chart);
   let tab = state.view;
   while (PARENTS[tab]) [tab] = PARENTS[tab];
   for (const link of document.querySelectorAll('nav a')) {
