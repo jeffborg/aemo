@@ -11,6 +11,7 @@ import {
   loadDemandActual,
   loadDemandDayAhead,
   loadDemandLead,
+  loadDispatchAt,
   loadHourAhead,
   loadPeakDemand,
   loadPredispatch,
@@ -28,6 +29,7 @@ import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
 import { attachMenu } from './menu.js';
+import { attachPast, dayOf } from './past.js';
 import { loadDayNotices, loadNotices, priceEvents } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
@@ -52,7 +54,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, zoom: null, notices: NOTICE_PAGE, station: '', link: '', kind: 'price', search: '', fuel: '' };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, at: null, zoom: null, notices: NOTICE_PAGE, station: '', link: '', kind: 'price', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -68,7 +70,11 @@ const marketName = () => Object.fromEntries(MARKETS)[state.market];
 const icon = (name) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const CLIP = [-200, 600];
 const activeRegion = () => (state.region === 'NEM' && ONE_REGION.includes(state.view) ? 'NSW1' : state.region);
-const viewDay = () => state.day ?? startOfDay(nemNow());
+// The time being looked at: a past one that was picked, or now
+const clock = () => state.at ?? nemNow();
+const viewDay = () => state.day ?? (state.at ? dayOf(state.at) : startOfDay(nemNow()));
+// Views that can go back to a past time. The rest always show the latest.
+const LOOKS_BACK = ['home', 'demand', 'supply', 'prices', 'links', 'constraints', 'grid', 'forecasts'];
 
 // Where each interconnector goes on the map, and where its positive and negative flows point
 const LINK_PLACES = {
@@ -91,7 +97,8 @@ const ROTATION = { up: 0, right: 90, down: 180, left: 270 };
 
 const at = ({ x, y }) => `left:${x}%;top:${y}%`;
 
-let live = null; // the latest dispatch, once loaded
+let newest = null; // the latest dispatch, once loaded
+let live = null; // the dispatch on show: the newest, unless looking back
 
 const written = new WeakMap();
 
@@ -103,9 +110,10 @@ function setHtml(node, html) {
 }
 
 function drawTabs() {
+  const shown = LOOKS_BACK.includes(state.view) ? live : newest;
   for (const button of document.querySelectorAll('#tabs button')) {
-    const price = live?.regions[button.value]?.prices.ENERGY;
-    $('small', button).textContent = live ? (price === undefined ? formatTime(live.time) : dollars(price)) : '';
+    const price = shown?.regions[button.value]?.prices.ENERGY;
+    $('small', button).textContent = shown ? (price === undefined ? formatTime(shown.time) : dollars(price)) : '';
   }
 }
 
@@ -151,6 +159,7 @@ async function renderHome(isCurrent) {
       </div>
       <div class="outlook"></div>
       <p class="more">
+        <button type="button" class="button" id="look-back">${icon('clock')} Look back</button>
         <a class="button" href="#notices">${icon('notice')} Market notices</a>
         <a class="button" href="#links">${icon('link')} Interconnectors</a>
         <a class="button" href="#summary">${icon('chart')} Region summary</a>
@@ -158,8 +167,11 @@ async function renderHome(isCurrent) {
       </p>`;
     const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
     attachMapZoom($('.map'), $('.stage'), zoomIn, zoomOut);
+    $('#look-back').addEventListener('click', () => newest && goTo(newest.time - 5 * MINUTE));
     drawMap();
   }
+  $('#look-back').hidden = Boolean(state.at);
+  if (state.at) return drawMoment();
   const [ahead, peak] = await Promise.allSettled([loadHourAhead(), loadPeakDemand()]);
   if (!isCurrent()) return;
   const missing = '<p>Unavailable</p>';
@@ -188,10 +200,26 @@ async function renderHome(isCurrent) {
   );
 }
 
+/** What stood out at a past time, in place of the outlook. */
+function drawMoment() {
+  if (!live) return;
+  const links = describeLinks(live);
+  const count = (test) => links.filter(test).length;
+  const say = (number, one, many) => `${number || 'No'} ${number === 1 ? one : many}`;
+  const dearest = REGIONS.reduce((a, b) => (live.regions[b].prices.ENERGY > live.regions[a].prices.ENERGY ? b : a));
+  setHtml(
+    $('.outlook'),
+    `<h2>At this time</h2>
+    <p>${regionName(dearest)} had the highest price, at ${dollars(live.regions[dearest].prices.ENERGY)}.</p>
+    <p>${say(count(({ atLimit }) => atLimit), 'interconnector was at its limit', 'interconnectors were at their limits')}, and ${say(count(({ against }) => against), 'was', 'were').toLowerCase()} moving power against price.</p>
+    <p class="as-at">Demand, Supply, Prices and Interconnectors show this time too.</p>`,
+  );
+}
+
 function drawMap() {
   if (!live || !$('.overlay')) return;
   const { time, detailTime, regions, links } = live;
-  const stale = nemNow() - time > 15 * MINUTE;
+  const stale = clock() - time > 15 * MINUTE;
   setHtml(
     $('.overlay'),
     `<section class="key-card">
@@ -232,7 +260,7 @@ function chartPage(title, controls = '', intro = '') {
         render();
       });
     }
-    const date = $('input[type=date]');
+    const date = $('input[type=date]', main);
     date?.addEventListener('change', () => {
       const day = date.value ? Date.parse(date.value) : null;
       state.day = day === startOfDay(nemNow()) ? null : day;
@@ -279,7 +307,7 @@ async function renderDemand(isCurrent) {
     label: `${scope()} operational demand, actual against forecast`,
     start: day,
     end: day + DAY,
-    now: nemNow(),
+    now: clock(),
     zoom: state.zoom,
     onZoom,
     format: mw,
@@ -403,14 +431,17 @@ async function renderPriceOverview(isCurrent) {
     main.dataset.key = 'overview';
     main.innerHTML = `<div class="controls"><label>Market <select>${MARKETS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label><a class="button" href="#grid">${icon('price')} All markets</a></div>
       ${PARTS.map((part) => `<section class="outlook" data-part="${part}"></section>`).join('')}`;
-    $('select').addEventListener('change', (event) => {
+    $('select', main).addEventListener('change', (event) => {
       state.market = event.target.value;
       render();
     });
   }
-  $('select').value = market;
+  $('select', main).value = market;
   drawLivePrices();
   updateThreshold();
+  // The rest look back or ahead from now
+  for (const part of ['day', 'weeks', 'outlook']) $(`[data-part=${part}]`).hidden = Boolean(state.at);
+  if (state.at) return;
 
   // Each part appears as soon as it can, and one failing leaves the others alone
   const fill = async (part, details, load) => {
@@ -450,7 +481,7 @@ async function renderPriceOverview(isCurrent) {
 const CAP = '<div class="card cap" hidden></div>';
 
 async function renderCumulative(isCurrent) {
-  const today = startOfDay(nemNow());
+  const today = state.at ? dayOf(state.at) : startOfDay(nemNow());
   chartPage(`${scope()} cumulative ${marketName()} price ($)`, state.market === 'ENERGY' ? CAP : '');
   drawCap();
   updateThreshold();
@@ -467,7 +498,7 @@ async function renderCumulative(isCurrent) {
     label: `${scope()} cumulative price`,
     start: today - DAY,
     end: today + DAY,
-    now: nemNow(),
+    now: clock(),
     zoom: state.zoom,
     onZoom,
     format: axisDollars,
@@ -536,7 +567,7 @@ let dayNotices = { day: null, notices: [] }; // kept so a refresh can draw them 
 async function renderPriceChart(isCurrent) {
   const { region, shown, market } = state;
   const day = viewDay();
-  const today = !state.day;
+  const today = !state.at && day === startOfDay(nemNow());
   chartPage(
     `${scope()} ${marketName()} price${region === 'NEM' ? 's by region' : ''} ($/MWh)`,
     dayPicker(`<label><input type="checkbox" id="clip"${state.clipSpikes ? ' checked' : ''}> Trim to ${axisDollars(CLIP[0])} – ${axisDollars(CLIP[1])}</label>
@@ -583,7 +614,7 @@ async function renderPriceChart(isCurrent) {
       label: `${scope()} ${marketName()} price`,
       start: day,
       end,
-      now: nemNow(),
+      now: clock(),
       zoom: state.zoom,
       onZoom,
       format: axisDollars,
@@ -642,21 +673,22 @@ async function renderPriceChart(isCurrent) {
 
 async function renderSupply(isCurrent) {
   const { region } = state;
-  const day = startOfDay(nemNow());
+  const { at } = state;
+  const day = at ? dayOf(at) : startOfDay(nemNow());
   chartPage(`${scope()} generation by fuel`);
   const { snapshots, rooftopTime } = await loadSupply(day, region, (count, total) => {
     if (isCurrent() && !$('.plot')) updated(`Loading ${count} of ${total} readings…`);
-  });
+  }, at);
   if (!isCurrent()) return;
-  const latest = snapshots.at(-1);
+  const latest = at ? snapshots.findLast(({ time }) => time <= at) : snapshots.at(-1);
   if (!latest) return updated('No generation data published yet');
-  updated(`Last reading ${formatDateTime(latest.time)}`);
+  updated(`${at ? 'Reading at' : 'Last reading'} ${formatDateTime(latest.time)}`);
   drawChart($('.chart'), {
-    label: `${scope()} generation by fuel today`,
+    label: `${scope()} generation by fuel`,
     stacked: true,
     start: day,
     end: day + DAY,
-    now: nemNow(),
+    now: clock(),
     zoom: state.zoom,
     onZoom,
     format: mw,
@@ -672,7 +704,7 @@ async function renderSupply(isCurrent) {
   const total = FUELS.reduce((sum, [fuel]) => sum + latest.fuels[fuel], 0);
   const rows = FUELS.map(([fuel, name]) => [fuel, name, latest.fuels[fuel]]).sort((a, b) => b[2] - a[2]);
   $('.extra').innerHTML = `<table>
-      <thead><tr><th>Now</th><th>Output</th><th>Share</th></tr></thead>
+      <thead><tr><th>${at ? formatTime(latest.time) : 'Now'}</th><th>Output</th><th>Share</th></tr></thead>
       <tbody>${rows
         .map(([fuel, name, value]) => `<tr><th><i style="background:var(--${fuel})"></i>${name}</th><td>${mw(value)}</td><td>${total ? ((value / total) * 100).toFixed(1) : 0}%</td></tr>`)
         .join('')}
@@ -745,7 +777,7 @@ async function renderForecasts(isCurrent) {
     label: `${scope()} ${kind}, actual over the range of earlier forecasts`,
     start: day,
     end: day + DAY,
-    now: nemNow(),
+    now: clock(),
     zoom: state.zoom,
     onZoom,
     format: show,
@@ -759,7 +791,7 @@ async function renderForecasts(isCurrent) {
     onToggle: toggle,
   });
 
-  const last = done.at(-1);
+  const last = done.findLast(({ time }) => time <= clock());
   $('.said').hidden = !last;
   if (last) {
     $('.said').innerHTML = `<span class="row"><b>${formatTime(last.time)}</b><b>Actual ${show(last.actual)}</b></span>
@@ -819,7 +851,7 @@ async function renderStations(isCurrent) {
           .join('')}</select></label>
       </div>
       <p class="updated">Loading…</p><div class="stations"></div>`;
-    const [search, fuel] = [$('[type=search]'), $('select')];
+    const [search, fuel] = [$('[type=search]'), $('select', main)];
     search.value = state.search;
     fuel.value = state.fuel;
     search.addEventListener('input', () => {
@@ -920,7 +952,7 @@ async function renderLinks(isCurrent) {
   if (state.link) return renderLink(isCurrent);
   if (!$('.flows')) {
     main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="flows"></div>
-      <p class="note">The bar is the flow allowed right now, and the dot is the flow. Against price means power is moving to a region at least $${AGAINST_PRICE}/MWh cheaper. All times are NEM time.</p>
+      <p class="note">The bar is the flow AEMO allowed, and the dot is the flow. Against price means power is moving to a region at least $${AGAINST_PRICE}/MWh cheaper. All times are NEM time.</p>
       <p class="more"><a class="button" href="#constraints">${icon('limit')} Binding constraints</a></p>`;
   }
   drawLinks();
@@ -937,7 +969,7 @@ async function renderLink(isCurrent) {
     loadLinkHistory(id, end, (count, total) => {
       if (isCurrent() && !$('.plot') && count % 12 === 0) updated(`Loading ${count} of ${total} intervals…`);
     }),
-    loadLimitReason(id).catch(() => null),
+    loadLimitReason(id, state.at).catch(() => null),
   ]);
   if (!isCurrent()) return;
   if (!points.length) return updated('No dispatch published yet');
@@ -975,7 +1007,7 @@ const explanation = ({ place, why }) => (why ? `<p>${escapeHtml(place ? `${place
 
 async function renderConstraints(isCurrent) {
   if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="limits"></div><div class="extra"></div>`;
-  const { time, main: first, rest, frequency } = await loadConstraints();
+  const { time, main: first, rest, frequency } = await loadConstraints(state.at);
   if (!isCurrent()) return;
   updated(`Dispatch interval ${formatDateTime(time)}, NEM time`);
   const cost = (value) => (value > PRICE_CAP ? 'Over the cap' : `${dollars(value)}<small>/MWh</small>`);
@@ -1162,6 +1194,40 @@ function showProblem(source, error) {
   if (problem) status.textContent = `Couldn't load the latest data from AEMO. Still trying. (${problem.message})`;
 }
 
+/** Redraw whatever shows the dispatch itself. */
+function drawLive() {
+  drawTabs();
+  drawMap();
+  drawLivePrices();
+  drawGrid();
+  drawCap();
+  drawLinks();
+  drawLinkNow();
+}
+
+const showPast = attachPast($('#past'), () => newest.time, goTo);
+
+/** Look at a past time, or null for live again. */
+async function goTo(time) {
+  const before = state.at;
+  state.at = time;
+  showPast(time, LOOKS_BACK.includes(state.view));
+  try {
+    const found = time === null ? newest : await loadDispatchAt(time);
+    if (state.at !== time) return; // moved on again
+    live = found;
+  } catch (error) {
+    console.error(error);
+    if (state.at !== time) return;
+    state.at = before;
+    return showPast(before, true, `${error.message}. Try another time.`);
+  }
+  state.day = null;
+  state.zoom = null;
+  drawLive();
+  render();
+}
+
 let liveTimer;
 
 /** Fetch the latest dispatch, then book the next look for when a new one is due. */
@@ -1169,21 +1235,16 @@ async function pollLive() {
   clearTimeout(liveTimer);
   let delay = 5000;
   try {
-    await askLive(live, (found) => {
-      const before = live;
-      live = combine(live, found);
+    await askLive(newest, (found) => {
+      const before = newest;
+      newest = combine(newest, found);
       showProblem('live', null);
-      if (live === before) return;
-      drawTabs();
-      drawMap();
-      drawLivePrices();
-      drawGrid();
-      drawCap();
-      drawLinks();
-      drawLinkNow();
+      if (newest === before || state.at) return;
+      live = newest;
+      drawLive();
       if (live.time !== before?.time && state.view === 'prices' && state.chart === 'price' && !busy()) render();
     });
-    delay = nextPoll(live, nemNow());
+    delay = nextPoll(newest, nemNow());
   } catch (error) {
     console.error(error);
     showProblem('live', error);
@@ -1198,6 +1259,8 @@ async function render() {
   const isCurrent = () => id === run;
   $('h1').textContent = state.link ? `${regionName(LINKS[state.link].from)} – ${regionName(LINKS[state.link].to)} flow` : TITLES[state.view];
   $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links', 'constraints', 'grid'].includes(state.view) || (state.view === 'prices' && !state.chart);
+  showPast(state.at, LOOKS_BACK.includes(state.view));
+  drawTabs();
   let tab = state.view;
   while (PARENTS[tab]) [tab] = PARENTS[tab];
   for (const link of document.querySelectorAll('nav a')) {
@@ -1255,7 +1318,7 @@ $('#tabs').addEventListener('click', (event) => {
 // Don't redraw underneath someone reading a tooltip or table
 const busy = () => $('.tip:not([hidden])') || $('.data-table[open]') || [...document.querySelectorAll('.chart')].some(isGesturing);
 const refresh = () => {
-  if (!document.hidden && !busy()) render();
+  if (!document.hidden && !busy() && !state.at) render();
 };
 setInterval(refresh, REFRESH);
 document.addEventListener('visibilitychange', () => {
