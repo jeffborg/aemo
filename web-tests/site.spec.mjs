@@ -654,6 +654,23 @@ test('cumulative prices show how close each region is to a price cap', async ({ 
   await expect(page.locator('.cap')).toHaveCount(0);
 });
 
+test('notices are marked on the price chart, and can be switched off', async ({ page }) => {
+  await page.goto('/#prices/VIC1');
+  const cards = page.locator('.events .card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveText(/1\s*Prices reviewed, no change\s*09:55 to 10:00, 1 interval/);
+  await expect(cards.last()).toHaveText(/Low reserve.*None so far today/);
+  await expect(page.locator('.mark-label')).toHaveText(['1']);
+  await page.getByLabel('Notices').uncheck();
+  await expect(page.locator('.mark-label')).toHaveCount(0);
+  await expect(cards).toHaveCount(0);
+  await page.getByLabel('Notices').check();
+  await page.route('**/Market_Notice/**', (route) => route.fulfill({ status: 404, headers: CORS }));
+  await page.locator('input[type=date]').fill('2026-12-21');
+  await expect(page.locator('.events')).toContainText("Couldn't load these just now");
+  await expect(page.locator('.line')).toHaveCount(1);
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();

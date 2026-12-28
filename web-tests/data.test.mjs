@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { niceTicks } from '../web/js/chart.js';
+import { niceTicks, splitDashed } from '../web/js/chart.js';
 import { REGIONS, averagePrice, generationByFuel, sumRegions, summariseDispatch, totalPrices } from '../web/js/data.js';
 import { formatDateTime, parseTime, stamp } from '../web/js/time.js';
 
@@ -35,6 +35,13 @@ test('summarises dispatch, separating wind and solar from scheduled generation',
   assert.equal(links['V-SA'].atLimit, true);
   assert.equal(links['NSW1-QLD1'].atLimit, false);
   assert.equal(links['V-S-MNSP1'].atLimit, false);
+});
+
+test('a line breaks into runs where it is dashed, without gaps', () => {
+  const points = [1, 2, 3, 4, 5].map((time) => [time, 0]);
+  const runs = splitDashed({ points, dashed: [[2, 4]] }).map(({ dashed, points }) => [dashed, points.map(([time]) => time)]);
+  assert.deepEqual(runs, [[false, [1, 2]], [true, [2, 3, 4]], [false, [4, 5]]]);
+  assert.equal(splitDashed({ points }).length, 1);
 });
 
 test('an intervention takes price from run 0 and quantities from run 1', () => {

@@ -200,7 +200,8 @@ const NOTICES = Array.from({ length: 35 }, (_, i) => {
   const [date, time] = new Date(TODAY + (991 + i) * MINUTE).toISOString().slice(0, 19).split('T');
   const day = date.split('-').reverse().join('/');
   const rule = '-'.repeat(67);
-  const heading = i === 34 ? 'Direction - SA region <b>22/12/2026</b>' : `[EventId:${id}_review] Prices for interval ${i} are subject to review`;
+  const review = ['are subject to review', 'are now confirmed'][i];
+  const heading = review ? `[EventId:${id}] Prices for interval 22-Dec-2026 10:00 ${review}` : i === 34 ? 'Direction - SA region <b>22/12/2026</b>' : `[EventId:${id}_review] Prices for interval ${i} are subject to review`;
   const text = `${rule}
                            MARKET NOTICE
 ${rule}

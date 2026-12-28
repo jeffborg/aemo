@@ -65,19 +65,32 @@ function drawLegend(root, { series, band, spans, stacked, onToggle }) {
   root.append(legend);
 }
 
+/** A line's points in runs, so the parts within its `dashed` ranges can be drawn that way. */
+export function splitDashed({ points, dashed = [] }) {
+  const runs = [];
+  points.forEach((point, i) => {
+    const isDashed = dashed.some(([from, to]) => point[0] > from && point[0] <= to);
+    const last = runs.at(-1);
+    if (last?.dashed === isDashed) last.points.push(point);
+    else runs.push({ dashed: isDashed, points: i ? [points[i - 1], point] : [point] });
+  });
+  return runs;
+}
+
 const charts = new WeakMap(); // root -> what its gestures need, updated on every draw
 
 /**
- * series: [{ id, name, color, points: [[time, value]], hidden }]
+ * series: [{ id, name, color, points: [[time, value]], hidden, dashed: [[from, to]] }]
  * band:   { name, short, color, points: [[time, low, high]] }
  * spans:  { name, color, ranges: [[from, to]] } stretches of time to shade
  * axis:   how to write the value axis, if not like `format`
+ * marks:  [{ from, to, color, label }] stretches of time to shade, each with a numbered dot on top
  * clip:   [low, high] limits for the value axis; lines run off the plot beyond them
  * zoom:   [from, to] to show part of start..end; onZoom hears about changes
  * stacked: draw the series as stacked areas, first at the bottom
  */
 export function drawChart(root, options) {
-  const { series, band, spans, stacked = false, clip = [-Infinity, Infinity], now, format, axis = format, label, onToggle } = options;
+  const { series, band, spans, marks: notes = [], stacked = false, clip = [-Infinity, Infinity], now, format, axis = format, label, onToggle } = options;
   const limits = [options.start, options.end];
   const [start, end] = options.zoom ?? limits;
   root.replaceChildren();
@@ -173,8 +186,21 @@ export function drawChart(root, options) {
   for (const layer of visible.length ? layers : []) marks.append(area(layer.points, layer.series.color, 'layer'));
   if (!stacked) {
     for (const s of visible) {
-      marks.append(svg('path', { d: linePath(s.points.map((p) => [x(p[0]), y(p[1])])), stroke: s.color, class: 'line' }));
+      for (const { points, dashed } of splitDashed(s)) {
+        marks.append(svg('path', { d: linePath(points.map((p) => [x(p[0]), y(p[1])])), stroke: s.color, class: dashed ? 'line dashed' : 'line' }));
+      }
     }
+  }
+  const dots = [];
+  for (const { from, to, color, label: text } of notes) {
+    if (to < start || from > end) continue;
+    const [left, right] = [Math.max(x(from), MARGIN.left), Math.min(x(to), width - MARGIN.right)];
+    marks.append(svg('rect', { x: left, width: Math.max(right - left, 2), y: MARGIN.top, height: inner.h, fill: color, class: 'span' }));
+    // Drop below any dot already there
+    const dot = { x: Math.min(Math.max((left + right) / 2, MARGIN.left + 10), width - MARGIN.right - 10), y: MARGIN.top + 11 };
+    while (dots.some((other) => Math.hypot(other.x - dot.x, other.y - dot.y) < 20)) dot.y += 5;
+    dots.push(dot);
+    canvas.append(svg('circle', { cx: dot.x, cy: dot.y, r: 9.5, fill: color, class: 'mark' }), svg('text', { x: dot.x, y: dot.y + 4, 'text-anchor': 'middle', class: 'mark-label' }, text));
   }
   if (now > start && now < end) {
     canvas.append(svg('line', { x1: x(now), x2: x(now), y1: MARGIN.top, y2: MARGIN.top + inner.h, class: 'now' }));
@@ -191,8 +217,8 @@ export function drawChart(root, options) {
 
   // Hover and touch readout
   const cursor = svg('line', { y1: MARGIN.top, y2: MARGIN.top + inner.h, class: 'cursor', visibility: 'hidden' });
-  const dots = svg('g');
-  canvas.append(cursor, dots);
+  const readings = svg('g');
+  canvas.append(cursor, readings);
   const tip = html('div', 'tip');
   tip.hidden = true;
 
@@ -204,7 +230,7 @@ export function drawChart(root, options) {
     cursor.setAttribute('x1', x(time));
     cursor.setAttribute('x2', x(time));
     cursor.setAttribute('visibility', 'visible');
-    dots.replaceChildren();
+    readings.replaceChildren();
     tip.replaceChildren(html('strong', '', formatDateTime(time)));
     const add = (name, color, text) => {
       const row = html('div', 'tip-row');
@@ -219,7 +245,7 @@ export function drawChart(root, options) {
       if (value === undefined) continue;
       total += value;
       add(s.name, s.color, format(value));
-      if (!stacked) dots.append(svg('circle', { cx: x(time), cy: y(Math.min(Math.max(value, low), high)), r: 4, fill: s.color, class: 'dot' }));
+      if (!stacked) readings.append(svg('circle', { cx: x(time), cy: y(Math.min(Math.max(value, low), high)), r: 4, fill: s.color, class: 'dot' }));
     }
     if (stacked) add('Total', 'transparent', format(total));
     const range = band?.points.find((p) => p[0] === time);
@@ -232,7 +258,7 @@ export function drawChart(root, options) {
   const hide = () => {
     tip.hidden = true;
     cursor.setAttribute('visibility', 'hidden');
-    dots.replaceChildren();
+    readings.replaceChildren();
   };
   // Touches are handled with the zoom gestures, which share the same fingers
   const ifMouse = (action) => (event) => event.pointerType === 'mouse' && action(event);

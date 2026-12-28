@@ -24,6 +24,8 @@
   --bolt: #9c27b0;
   --allowed: #b4c8df;
   --against: #f3bb62;
+  --review: #9085e9;
+  --reserve: #e87ba4;
   --brown_coal: var(--red);
   --black_coal: var(--violet);
   --wind: var(--green);
@@ -225,6 +227,9 @@ dialog form > button { align-self: flex-end; min-height: 48px; padding: 0 20px; 
 .cursor { stroke: var(--text); }
 .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
 .span { opacity: .28; }
+.mark { stroke: var(--page); stroke-width: 1.5; }
+.plot .mark-label { fill: #15191e; font-size: 12px; font-weight: 700; }
+.dashed { stroke-dasharray: 5 4; }
 .layer { stroke: var(--page); stroke-width: 1; }
 .dot { stroke: var(--page); stroke-width: 2; }
 .tip {
@@ -270,6 +275,13 @@ th:first-child, td:first-child { text-align: left; }
 thead th { color: var(--muted); font-weight: 500; }
 tbody th { font-weight: 400; }
 .total * { font-weight: 600; }
+.events { display: grid; gap: 8px; }
+.events h2 { padding: 10px 0 0; font-size: 1.05rem; font-weight: 500; }
+.events .card { display: flex; gap: 12px; padding: 10px 14px; text-align: left; }
+.events .card div { flex: 1; }
+.events i { flex: none; width: 22px; height: 22px; border-radius: 50%; color: #15191e; font: 700 .8rem/22px Roboto, system-ui, sans-serif; text-align: center; }
+.events small { display: block; margin-top: 2px; }
+.events b { color: var(--flow); font-weight: 400; }
 .cap { display: grid; gap: 6px; margin: 14px 8px 4px; padding: 12px 14px; text-align: left; }
 .cap h3 { font-size: 1rem; font-weight: 500; }
 .cap .row > :first-child { width: 2.6em; }
