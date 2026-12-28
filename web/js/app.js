@@ -20,10 +20,12 @@ import {
   loadReserve,
   loadSupply,
   loadThreshold,
+  loadUnits,
   regionName,
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
 import { PRICE_CAP, loadConstraints, loadLimitReason } from './constraints.js';
+import { loadDaily, loadDays, summariseErrors, tradingDay } from './daily.js';
 import { loadForecastRange } from './forecasts.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
@@ -38,9 +40,9 @@ import { attachMapZoom, attachTextZoom } from './zoom.js';
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
 const TABS = ['NEM', ...REGIONS];
-const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets', forecasts: 'Forecasts against actual' };
+const TITLES = { home: 'Market overview', demand: 'Demand overview', supply: 'Supply overview', prices: 'Price overview', notices: 'Market notices', reserve: 'Week-ahead reserve', summary: 'Dispatch region summary', stations: 'Station output', accuracy: 'Forecast accuracy', links: 'Interconnectors', constraints: 'Binding constraints', grid: 'All markets', forecasts: 'Forecasts against actual', errors: 'Output against target' };
 // Views without their own tab: the tab they sit under, and where their back link goes
-const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], forecasts: ['prices', 'Prices'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
+const PARENTS = { notices: ['home', 'Home'], reserve: ['home', 'Home'], summary: ['home', 'Home'], links: ['home', 'Home'], constraints: ['links', 'Interconnectors'], grid: ['prices', 'Prices'], forecasts: ['prices', 'Prices'], errors: ['supply', 'Supply'], stations: ['supply', 'Supply'], accuracy: ['demand', 'Demand'] };
 // Views that show one region at a time, never the whole NEM
 const ONE_REGION = ['reserve', 'summary', 'forecasts'];
 // How many days back each report folder goes
@@ -714,7 +716,8 @@ async function renderSupply(isCurrent) {
     <p class="note">Metered output of registered units, plus AEMO's rooftop solar estimate${
       rooftopTime ? ` (latest ${formatTime(rooftopTime)})` : ''
     }.</p>
-    <p class="more"><a class="button" href="#stations/${region}">${icon('bolt')} Station output</a></p>`;
+    <p class="more"><a class="button" href="#stations/${region}">${icon('bolt')} Station output</a>
+      <a class="button" href="#errors/${region}">${icon('target')} Output against target</a></p>`;
 }
 
 async function renderAccuracy(isCurrent) {
@@ -813,6 +816,67 @@ async function renderForecasts(isCurrent) {
         ? 'The actual price is the average of each half hour.'
         : "This is AEMO's total demand: what large generators and imports have to supply. Rooftop solar has already lowered it, and it isn't the same as the operational demand on the Demand tab."
     } All times are NEM time.</p>`;
+}
+
+/** A picker for the days there is daily data for, newest first. */
+function dataDayPicker(days, day) {
+  const options = days.toReversed().map((each) => `<option value="${each}"${each === day ? ' selected' : ''}>${formatDate(each)}/${new Date(each).getUTCFullYear()}</option>`);
+  return `<div class="controls"><label>Trading day <select id="data-day">${options.join('')}</select></label></div>`;
+}
+
+function watchDataDay() {
+  $('#data-day').onchange = (event) => {
+    state.day = +event.target.value;
+    state.zoom = null;
+    render();
+  };
+}
+
+async function renderErrors(isCurrent) {
+  const { region } = state;
+  const days = await loadDays('errors');
+  if (!isCurrent()) return;
+  const day = days.includes(state.day) ? state.day : days.at(-1);
+  const [data, units] = await Promise.all([loadDaily('errors', day), loadUnits()]);
+  if (!isCurrent()) return;
+  chartPage(`${scope()} output against target (MW)`, dataDayPicker(days, day));
+  watchDataDay();
+  const { fuels, misses } = summariseErrors(data, day, region);
+  const [start, end] = tradingDay(day);
+  updated(`Trading day from ${formatDateTime(start)} to ${formatDateTime(end)}`);
+  // All of them at once is a tangle
+  const biggest = fuels.toSorted((a, b) => b.typical - a.typical).slice(0, 3).map(({ fuel }) => fuel);
+  const level = (value) => (value < 0 ? `charging at ${mw(-value)}` : mw(value));
+  const miss = (value) => (Math.round(value) ? `${mw(Math.abs(value))} ${value > 0 ? 'under' : 'over'}` : '0 MW');
+  drawChart($('.chart'), {
+    label: `${scope()} output against dispatch target by fuel`,
+    start,
+    end,
+    zoom: state.zoom,
+    onZoom,
+    format: miss,
+    axis: (value) => (value ? `${Math.abs(value).toLocaleString('en-AU')} ${value > 0 ? 'under' : 'over'}` : '0'),
+    // Ids with a dash start out showing, and the rest start hidden
+    series: fuels.map(({ fuel, points }) => {
+      const id = biggest.includes(fuel) ? `-${fuel}` : fuel;
+      return { id, name: fuelNames[fuel], color: `var(--${fuel})`, points, hidden: biggest.includes(fuel) === state.shown.has(id) };
+    }),
+    onToggle: toggle,
+  });
+  const worst = ([time, value], sign) => (value * sign > 0.5 ? `${mw(Math.abs(value))}<small> ${formatTime(time)}</small>` : '–');
+  const row = ({ fuel, typical, under, over }) =>
+    `<tr><th><i style="background:var(--${fuel})"></i>${fuelNames[fuel]}</th><td>${mw(typical)}</td><td>${worst(under, 1)}</td><td>${worst(over, -1)}</td></tr>`;
+  const card = ({ duid, time, target, actual }) => {
+    const [fuel, unitRegion, station] = units[duid] ?? ['other', '', duid];
+    return `<div class="card"><i style="background:var(--${fuel})"></i><span>${escapeHtml(station)}<small>${escapeHtml(duid)} · ${regionName(unitRegion)} · ${formatTime(time)}</small><small>Target ${level(target)}, ended ${level(actual)}</small></span><b>${miss(target - actual)}</b></div>`;
+  };
+  $('.extra').innerHTML = `<div class="scroller"><table>
+      <thead><tr><th>Fuel</th><th>Typical</th><th>Most under</th><th>Most over</th></tr></thead>
+      <tbody>${fuels.map(row).join('')}</tbody>
+    </table></div>
+    <section class="misses"><h2>Biggest misses</h2><div class="stations">${misses.map(card).join('')}</div></section>
+    <p class="note">Every 5 minutes AEMO gives each large generator a target. This is how far each fuel's total ended up from it: under means it fell short, over means it made too much. Units missing in opposite directions cancel out in a fuel's total. For a battery, under also covers charging more than its target.</p>
+    <p class="note">A miss isn't always a fault. Wind and solar targets are often just a forecast of the weather, and units helping to control frequency are meant to move off target. AEMO publishes this the next morning. All times are NEM time.</p>`;
 }
 
 let stations = []; // the latest reading of each, once loaded
@@ -1186,7 +1250,7 @@ async function renderNotices(isCurrent) {
   }
 }
 
-const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid, forecasts: renderForecasts };
+const VIEWS = { home: renderHome, demand: renderDemand, supply: renderSupply, prices: renderPrices, notices: renderNotices, reserve: renderReserve, summary: renderSummary, stations: renderStations, accuracy: renderAccuracy, links: renderLinks, constraints: renderConstraints, grid: renderGrid, forecasts: renderForecasts, errors: renderErrors };
 
 const problems = {};
 
