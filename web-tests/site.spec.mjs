@@ -1,7 +1,7 @@
 // The site in a real browser, against the fake proxy.
 import { expect, test } from '@playwright/test';
 
-import { NOW, dashboard, respond } from './fake-proxy.mjs';
+import { NOW, dailyData, dashboard, respond } from './fake-proxy.mjs';
 
 const PROXY = '**/Reports/**';
 const DASHBOARD = '**/live';
@@ -25,6 +25,7 @@ test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: NOW });
   await page.route(PROXY, fromProxy);
   await page.route(DASHBOARD, (route) => route.fulfill({ json: summary, headers: CORS }));
+  await page.route('**/data/**', (route) => route.fulfill({ json: dailyData(route.request().url()) }));
 });
 
 const tile = (page, region) => page.locator('.region', { has: page.getByRole('heading', { name: region }) });
@@ -113,6 +114,18 @@ test('menu closes on Escape, a tap elsewhere or a change of view', async ({ page
     await close();
     await expect(menu).toBeHidden();
   }
+});
+
+test('the menu fits above the bottom bar on a small phone, with every link in reach', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 550 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const menu = await page.locator('#menu').boundingBox();
+  const bar = await page.locator('nav').boundingBox();
+  expect(menu.y + menu.height).toBeLessThanOrEqual(bar.y);
+  await page.getByRole('radio', { name: 'Dark' }).check();
+  await page.locator('#menu').getByRole('link').last().click();
+  await expect(page.locator('h1')).toHaveText('Week-ahead reserve');
 });
 
 test('tooltip stays on screen and shows values', async ({ page }) => {
@@ -740,6 +753,41 @@ test('looking back to a day opens its charts, and says when there is no report',
   await expect(bar).toContainText('Mon 21/12, 17:05');
 });
 
+test('output against target shows each fuel, and the biggest misses', async ({ page }) => {
+  await page.goto('/#supply/NEM');
+  await page.locator('main').getByRole('link', { name: 'Output against target' }).click();
+  await expect(page.locator('h1')).toHaveText('Output against target');
+  await expect(page.locator('.updated')).toHaveText('Trading day from 21/12/2026 04:00 to 22/12/2026 04:00');
+  await expect(page.locator('.line')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Battery' }).click();
+  await expect(page.locator('.line')).toHaveCount(4);
+  await expect(page.locator('.extra tr', { hasText: 'Large solar' })).toHaveText(/23 MW\s*50 MW 04:05\s*10 MW 12:00/);
+  const cards = page.locator('.misses .card');
+  await expect(cards.first()).toHaveText(/Bayswater Power Station\s*BW01 · NSW · 04:05\s*Target 600 MW, ended 480 MW\s*120 MW under/);
+  await expect(cards.last()).toHaveText(/Target charging at 20 MW, ended charging at 50 MW\s*30 MW under/);
+  await page.getByLabel('Trading day').selectOption('20/12/2026');
+  await expect(page.locator('.updated')).toContainText('from 20/12/2026 04:00');
+  await page.locator('#tabs').getByRole('button', { name: 'SA' }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator('.updated')).toContainText('from 20/12/2026 04:00');
+});
+
+test('generator bids show what was on offer at each price', async ({ page }) => {
+  await page.goto('/#prices/SA1');
+  await page.locator('main').getByRole('link', { name: 'Generator bids' }).click();
+  await expect(page.locator('h1')).toHaveText('Generator bids');
+  await expect(page.locator('.chart-title').first()).toHaveText('SA generation on offer, by bid price');
+  await expect(page.locator('.layer')).toHaveCount(6);
+  await expect(page.locator('.chart.prices .line')).toHaveCount(1);
+  await expect(page.locator('.extra tr', { hasText: '$300 to $5,000' })).toHaveText(/300 MW\s*300 MW/);
+  await expect(page.locator('.extra')).toContainText("12:25 had the day's highest price: $900.00 in SA");
+  await page.getByRole('button', { name: 'Over $5,000' }).click();
+  await expect(page.locator('.layer')).toHaveCount(5);
+  await page.locator('#tabs').getByRole('button', { name: 'NEM' }).click();
+  await expect(page.locator('.chart.prices .line')).toHaveCount(5);
+  await expect(page.locator('.extra tr', { hasText: 'Total' })).toContainText('35,000 MW');
+});
+
 test('tapping an interconnector on the map opens it', async ({ page }) => {
   await page.goto('/');
   await page.locator('.link', { hasText: 'NSW1-QLD1' }).click();
@@ -757,7 +805,7 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'errors', 'bids', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
     await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', grid: '.grid-table td', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

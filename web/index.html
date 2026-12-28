@@ -29,6 +29,8 @@
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M3 8h17M15 3l5 5-5 5M21 16H4M9 11l-5 5 5 5" fill="none" stroke="currentColor" stroke-width="2.200"/></symbol>
   <symbol id="i-limit" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0M12 15l5-6" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><path d="M4 5v5h5M4.500 10a8.500 8.500 0 1 1-.6 5M12 8v5l3.500 2" fill="none" stroke="currentColor" stroke-width="2.200"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.200"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/></g></symbol>
+  <symbol id="i-stack" viewBox="0 0 24 24"><path d="M3 17h18v4H3zM3 10.500h18v4H3zM3 4h18v4H3z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2.200"/></symbol>
 </svg>
 <header>
@@ -43,10 +45,12 @@
       <a href="#forecasts"><svg class="icon"><use href="#i-chart"/></svg>Forecasts against actual</a>
       <a href="#accuracy"><svg class="icon"><use href="#i-chart"/></svg>Forecast accuracy</a>
       <a href="#stations"><svg class="icon"><use href="#i-bolt"/></svg>Station output</a>
+      <a href="#errors"><svg class="icon"><use href="#i-target"/></svg>Output against target</a>
+      <a href="#bids"><svg class="icon"><use href="#i-stack"/></svg>Generator bids</a>
       <a href="#summary"><svg class="icon"><use href="#i-chart"/></svg>Region summary</a>
       <a href="#reserve"><svg class="icon"><use href="#i-chart"/></svg>Week-ahead reserve</a>
       <fieldset>
-        <legend>Theme</legend>
+        <legend class="sr">Theme</legend>
         <label><input type="radio" name="theme" value="auto"><span>Auto</span></label>
         <label><input type="radio" name="theme" value="light"><span>Light</span></label>
         <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>

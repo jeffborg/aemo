@@ -1,0 +1,38 @@
+name: Daily data
+
+# AEMO publishes the last of its next-day files at about 05:05 NEM time. The second run catches a late one.
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "30 19 * * *"
+    - cron: "30 22 * * *"
+
+permissions:
+  contents: write
+
+concurrency: daily-data
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: python3 -m tools.build_daily
+
+      - name: Commit any new day
+        run: |
+          git add web/data
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update daily data"
+          git pull --rebase
+          git push

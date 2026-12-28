@@ -301,3 +301,22 @@ export function respond(url) {
     .slice(0, limit);
   return { status: 200, type: 'application/json', body: JSON.stringify({ items }) };
 }
+
+/** The files tools/build_daily.py makes. Solar falls 50 MW short until noon, and makes 10 MW too much after. */
+export function dailyData(url) {
+  const path = new URL(url).pathname.replace('/data/', '');
+  if (path === 'days.json') return { errors: ['20261220', '20261221'], bids: ['20261221'] };
+  const flat = (value) => Array.from({ length: 288 }, (_, i) => (i === 287 ? null : value));
+  if (path.startsWith('bids/')) {
+    const all = (value) => Array.from({ length: 288 }, () => value);
+    const each = (make) => Object.fromEntries(REGIONS.map((r) => [r, make(r)]));
+    return { steps: [0, 50, 100, 300, 5000], bands: each(() => [5000, 1000, 200, 100, 300, 400].map(all)), price: each((r) => all(PRICE[r]).with(100, r === 'SA1' ? 900 : 50)) };
+  }
+  if (path.startsWith('errors/')) {
+    const solar = flat(0).map((value, i) => (value === null ? null : i < 95 ? 50 : -10));
+    return {
+      series: { 'NSW1|black_coal': flat(5), 'NSW1|solar': solar, 'NSW1|wind': flat(3), 'NSW1|hydro': flat(1), 'SA1|battery': flat(2) },
+      misses: { NSW1: [['BW01', 0, 600, 480]], SA1: [['HPR1', 12, -20, -50]] },
+    };
+  }
+}
