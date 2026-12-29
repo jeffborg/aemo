@@ -1,6 +1,6 @@
 // Where a constraint is: the high-voltage lines, and the generators it holds back. Made by tools/build_network.py.
 const files = {};
-/** Loaded once, and only when a constraint is opened. */
+/** Loaded once, and only when there's a constraint to map. */
 const load = (name) =>
   (files[name] ??= fetch(name)
     .then((response) => {
@@ -13,7 +13,8 @@ const load = (name) =>
     }));
 
 /** { full, trip, out: { places: [[name, lat, lon]], lines: [index] }, gens: [[station, fuel, share, lat, lon]], count } */
-export const loadLimit = async (id) => (await load('limits.json'))[id];
+export const loadLimit = async (id) => (await loadLimits())[id];
+export const loadLimits = () => load('limits.json');
 /** [[kV, lat, lon, lat, lon, ...]], in thousandths of a degree */
 export const loadNetwork = () => load('network.json');
 
@@ -79,6 +80,55 @@ export function frame(limit, network) {
   const scale = Math.max(Math.min(width / across, height / down), 1);
   const offset = (middle) => Math.min(Math.max(0.5 - middle * scale, 1 - scale), 0);
   return { scale, x: offset(project.x((west + east) / 2) / width), y: offset(project.y((south + north) / 2) / height) };
+}
+
+/**
+ * Where to mark a constraint on a map of them all: { id, role, lines, lat, lon }, or null if it has no place.
+ * That's the line it's about or, without one, the generator it holds back most, as { gen }.
+ */
+export function spotFor(id, limit, network) {
+  const role = ROLES.toReversed().find((each) => limit?.[each]?.lines.length);
+  if (!role) {
+    const gen = limit?.gens?.find((each) => each.length > 3);
+    return gen ? { id, gen: gen[0], lines: [], lat: gen[3], lon: gen[4] } : null;
+  }
+  const { lines } = limit[role];
+  // Between bends as well as on them, or a straight line would be marked at one end
+  const points = lines.flatMap((i) => {
+    const bends = pointsOf(network[i]);
+    return [...bends, ...bends.slice(1).map(([lat, lon], j) => [(lat + bends[j][0]) / 2, (lon + bends[j][1]) / 2])];
+  });
+  const middle = [0, 1].map((axis) => (Math.min(...points.map((p) => p[axis])) + Math.max(...points.map((p) => p[axis]))) / 2);
+  const away = ([lat, lon]) => Math.hypot(lat - middle[0], (lon - middle[1]) * SQUASH);
+  // On the line itself, as the middle of a bent one can be well off it
+  const [lat, lon] = points.reduce((best, point) => (away(point) < away(best) ? point : best));
+  return { id, role, lines, lat, lon };
+}
+
+/** Marks too close to tell apart share one, at the first of them: [{ x, y, spots }]. */
+export function groupSpots(spots, { x, y }, apart = 24) {
+  const groups = [];
+  for (const spot of spots) {
+    const [cx, cy] = [x(spot.lon), y(spot.lat)];
+    const near = groups.find((group) => Math.hypot(group.x - cx, group.y - cy) < apart);
+    if (near) near.spots.push(spot);
+    else groups.push({ x: cx, y: cy, spots: [spot] });
+  }
+  return groups;
+}
+
+/** The constraints whose lines pass within `reach` of a point on screen. */
+export function spotsOnLine(spots, network, { x, y }, [px, py], reach = 12) {
+  const near = (line) => {
+    const points = pointsOf(line).map(([lat, lon]) => [x(lon) - px, y(lat) - py]);
+    return points.slice(1).some(([bx, by], i) => {
+      const [ax, ay] = points[i];
+      const [dx, dy] = [bx - ax, by - ay];
+      const along = Math.min(Math.max(-(ax * dx + ay * dy) / (dx * dx + dy * dy || 1), 0), 1);
+      return Math.hypot(ax + along * dx, ay + along * dy) < reach;
+    });
+  };
+  return spots.filter(({ lines }) => lines.some((i) => near(network[i])));
 }
 
 /** SVG path data for some lines, on the whole map. */
