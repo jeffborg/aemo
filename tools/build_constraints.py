@@ -24,6 +24,15 @@ ARCHIVE = "https://nemweb.com.au/Data_Archive/Wholesale_Electricity/MMSDM/"
 FIRST_YEAR = 2016
 OUTPUT = Path(__file__).resolve().parent.parent / "web" / "constraints.json"
 
+# Too new for the monthly archive, whose wording replaces these once it has them. Worded from their codes and
+# https://nemweb.com.au/Reports/Current/Weekly_Constraint_Reports/, which only says what changed.
+NOT_AEMO = "[Note: not AEMO's wording. Worked out from its code and AEMO's weekly constraint report]"
+RECENT = {
+    "N>NIL_94P_94K": [f"Out= Nil, avoid O/L Manildra to Molong (94P) 132kV line on trip of Parkes to Wellington (94K) line {NOT_AEMO}", "NSW Generation", "Thermal"],
+    "N>NIL_94K1_94P": [f"Out= Nil, avoid O/L Suntop Tee to Wellington (94K/1) on trip of Manildra to Molong (94P) 132kV line {NOT_AEMO}", "NSW Generation", "Thermal"],
+    "N>>NIL_51_060": [f"Out= Nil, avoid O/L Wagga to Lower Tumut (51) 330kV line on trip of Jindera to Wodonga (060) line {NOT_AEMO}", "NSW Generation + Interconnectors", "Thermal"],
+}
+
 
 def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -93,7 +102,7 @@ def monthly_archives(table: str = "GENCONDATA"):
 
 
 def main() -> None:
-    known = json.loads(OUTPUT.read_text()) if OUTPUT.exists() else {}
+    known = RECENT | (json.loads(OUTPUT.read_text()) if OUTPUT.exists() else {})
     listing = fetch(DISPATCH).decode("utf-8", "replace")
     wanted = set(known)
     for name in sample(re.findall(r"PUBLIC_DISPATCHIS_\d+\.zip", listing)):

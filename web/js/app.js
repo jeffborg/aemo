@@ -31,12 +31,12 @@ import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
 import { attachMenu } from './menu.js';
-import { MAP_SIZE, MOST_ZOOM, ROLES, STATES_TRANSFORM, frame, linePaths, loadLimit, loadNetwork, onScreen, placeNames, townsAt } from './network.js';
+import { MAP_SIZE, MOST_ZOOM, ROLES, STATES_TRANSFORM, frame, groupSpots, linePaths, loadLimit, loadLimits, loadNetwork, onScreen, placeNames, spotFor, spotsOnLine, townsAt } from './network.js';
 import { attachPast, dayOf } from './past.js';
 import { loadDayNotices, loadNotices, priceEvents } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
-import { WHOLE_MAP, attachMapZoom, attachTextZoom } from './zoom.js';
+import { WHOLE_MAP, attachMapZoom, attachTextZoom, zoomMap } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
@@ -1135,17 +1135,37 @@ const ROLE_NAMES = { full: 'The line it protects', trip: 'The line that might tr
 
 const placedGens = ({ gens = [] }) => gens.filter((gen) => gen.length > 3);
 
+/** The network, with `lines` drawn over it. */
+function networkMap(network, lines, label) {
+  const big = ([kv]) => kv >= 220;
+  return `<div class="map network"><svg viewBox="0 0 ${MAP_SIZE.join(' ')}" role="group" aria-label="${label}">
+      <g class="world"><g transform="${STATES_TRANSFORM}">${Object.values(STATE_PATHS).map((path) => `<path class="state" d="${path}"/>`).join('')}</g>
+      <path class="grid-line" d="${linePaths(network.filter((line) => !big(line)))}"/><path class="grid-line big" d="${linePaths(network.filter(big))}"/>
+      ${lines}</g><g class="marks"></g>
+    </svg><div class="zoom"><button type="button" class="whole">Whole NEM</button><button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button></div></div>`;
+}
+
+const moveWorld = (root, { scale, x, y }) => $('.world', root).setAttribute('transform', `translate(${x * MAP_SIZE[0]} ${y * MAP_SIZE[1]}) scale(${scale})`);
+
+/** Dots and names for a constraint's own places, then for whichever towns there is room for. */
+function drawPlaces(near, view) {
+  const towns = townsAt(view.scale).filter(([name]) => !near.some((place) => place[0] === name));
+  return placeNames([...near, ...towns], onScreen(view))
+    .map(({ name, x, y, left, top }, i) => {
+      const kind = i < near.length ? 'place' : 'town';
+      if (kind === 'town' && !name) return '';
+      return `<circle class="${kind}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${kind === 'place' ? 4 : 2.5}"/>${name ? `<text class="${kind}-name" x="${left.toFixed(1)}" y="${(top + 13).toFixed(1)}">${escapeHtml(name)}</text>` : ''}`;
+    })
+    .join('');
+}
+
 /** The lines a constraint is about, over the rest of the network, with the generators it holds back. */
 function limitMap(limit, network) {
   if (!frame(limit, network)) return '';
   const same = (role) => role !== 'full' && limit[role]?.lines.every((i) => limit.full?.lines.includes(i));
   const roles = ROLES.filter((role) => limit[role] && !same(role));
-  const big = ([kv]) => kv >= 220;
-  return `<div class="map network"><svg viewBox="0 0 ${MAP_SIZE.join(' ')}" role="img" aria-label="Map of the lines and generators this limit is about">
-      <g class="world"><g transform="${STATES_TRANSFORM}">${Object.values(STATE_PATHS).map((path) => `<path class="state" d="${path}"/>`).join('')}</g>
-      <path class="grid-line" d="${linePaths(network.filter((line) => !big(line)))}"/><path class="grid-line big" d="${linePaths(network.filter(big))}"/>
-      ${roles.map((role) => `<path class="limit-line ${role}" d="${linePaths(limit[role].lines.map((i) => network[i]))}"/>`).join('')}</g><g class="marks"></g>
-    </svg><div class="zoom"><button type="button" class="whole">Whole NEM</button><button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button></div></div>
+  const lines = roles.map((role) => `<path class="limit-line ${role}" d="${linePaths(limit[role].lines.map((i) => network[i]))}"/>`).join('');
+  return `${networkMap(network, lines, 'Map of the lines and generators this limit is about')}
     <div class="legend">${roles.toReversed().map((role) => `<span class="key"><i class="limit-key ${role}"></i>${ROLE_NAMES[role]}</span>`).join('')}
       ${placedGens(limit).length ? '<span class="key"><i class="gen-key"></i>Generators it holds back</span>' : ''}</div>
     ${limit.trip && same('trip') ? '<p class="note beside">The line that might trip runs beside the one it protects.</p>' : ''}`;
@@ -1163,18 +1183,11 @@ function attachLimitMap(limit, network) {
     const { x, y } = onScreen(view);
     const far = view.scale < Math.min(start.scale / 2.5, 5);
     root.classList.toggle('far', far);
-    $('.world', root).setAttribute('transform', `translate(${view.x * width} ${view.y * height}) scale(${view.scale})`);
+    moveWorld(root, view);
     const near = far ? [] : places;
-    const towns = townsAt(view.scale).filter(([name]) => !near.some((place) => place[0] === name));
-    const named = placeNames([...near, ...towns], { x, y });
-    const spot = ({ name, x: cx, y: cy, left, top }, i) => {
-      const kind = i < near.length ? 'place' : 'town';
-      if (kind === 'town' && !name) return '';
-      return `<circle class="${kind}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${kind === 'place' ? 4 : 2.5}"/>${name ? `<text class="${kind}-name" x="${left.toFixed(1)}" y="${(top + 13).toFixed(1)}">${escapeHtml(name)}</text>` : ''}`;
-    };
     const middle = [(0.5 - start.x) / start.scale, (0.5 - start.y) / start.scale];
     $('.marks', root).innerHTML = `${placedGens(limit).map(([name, fuel, share, lat, lon]) => `<circle class="gen" cx="${x(lon).toFixed(1)}" cy="${y(lat).toFixed(1)}" r="${(4 + share / 25) * (far ? 0.6 : 1)}" style="fill:var(--${fuel})"><title>${escapeHtml(name)}</title></circle>`).join('')}
-      ${named.map(spot).join('')}
+      ${drawPlaces(near, view)}
       ${far ? `<circle class="here" cx="${((middle[0] * view.scale + view.x) * width).toFixed(1)}" cy="${((middle[1] * view.scale + view.y) * height).toFixed(1)}" r="${Math.max(14, (Math.min(width, height) / 2) * (view.scale / start.scale)).toFixed(1)}"/>` : ''}`;
     whole.textContent = view.scale > 1 ? 'Whole NEM' : 'Zoom to it';
   };
@@ -1183,7 +1196,7 @@ function attachLimitMap(limit, network) {
 }
 
 function heldBack({ gens = [], count = 0 }) {
-  if (!gens.length) return '<p class="note">AEMO doesn\'t list any generators for this limit. Many like this hold back the flow between regions instead.</p>';
+  if (!gens.length) return '<p class="note">There are no generators on file for this limit. It may be too new, or hold back the flow between regions instead.</p>';
   return `<h2 class="chart-title">Who it holds back</h2><p class="note">How much each one adds to the limit, compared with the one that adds most.</p>
     <table class="held"><tbody>${gens.map(([name, fuel, share]) => `<tr><th><i style="background:var(--${fuel})"></i>${escapeHtml(name)}<small>${fuelNames[fuel]}</small></th><td><span class="share"><i style="width:${share}%"></i></span></td><td>${share}%</td></tr>`).join('')}</tbody></table>
     ${count > gens.length ? `<p class="note">And ${count - gens.length} more that add less.</p>` : ''}`;
@@ -1209,14 +1222,152 @@ async function renderConstraint(isCurrent) {
   setHtml($('.now-cost'), now ? `At ${formatTime(time)}, more room was worth <b>${roomCost(now.cost)}</b>.` : `It wasn't limiting anything at ${formatTime(time)}.`);
 }
 
+// Kept while a constraint is open, so going back returns to the same spot
+const limitsMap = { view: WHOLE_MAP, all: false };
+
+/**
+ * One map of every constraint with a place, each opening a popup. Returns a function that takes the
+ * ones limiting the market, as { id: cost }, dearest first.
+ */
+function attachLimitsMap(node, limits, network) {
+  const known = Object.fromEntries(Object.entries(limits).map(([id, limit]) => [id, spotFor(id, limit, network)]).filter(([, spot]) => spot));
+  node.innerHTML = `${networkMap(network, '<path class="limit-line other"/><path class="limit-line full"/><path class="limit-line picked"/>', 'Map of network limits')}
+    <div class="legend"><span class="key"><i class="limit-key"></i>Limiting the market</span><span class="key others"><i class="limit-key other"></i>Not limiting it</span></div>
+    <div class="more choice"><button type="button" class="button">Limiting the market</button><button type="button" class="button">All ${Object.keys(known).length}</button></div>
+    <div class="extra"><p class="note off-map"></p></div>`;
+  const root = $('.map', node);
+  root.insertAdjacentHTML('beforeend', '<div class="popup card" role="dialog" aria-label="Limits here" hidden></div>');
+  const popup = $('.popup', root);
+  const [whole, zoomOut, zoomIn] = root.querySelectorAll('.zoom button');
+  const choices = node.querySelectorAll('.choice .button');
+  let costs = {};
+  let spots = [];
+  let groups = [];
+  let picked = null; // { spots, x, y } for the open popup
+
+  const draw = (view) => {
+    limitsMap.view = view;
+    root.classList.toggle('far', view.scale < 2);
+    moveWorld(root, view);
+    const [width, height] = MAP_SIZE;
+    groups = groupSpots(spots, onScreen(view)).filter(({ x, y }) => x > -12 && y > -12 && x < width + 12 && y < height + 12);
+    $('.marks', root).innerHTML = `${drawPlaces([], view)}${groups
+      .map(({ x, y, spots: here }, i) => {
+        const many = here.length > 1;
+        return `<g class="spot${here.some(({ id }) => id in costs) ? ' limiting' : ''}" data-group="${i}" tabindex="0" role="button" aria-label="${many ? `${here.length} limits` : escapeHtml(here[0].id)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle class="hit" r="20"/><circle r="${many ? 11 : 7}"/>${many ? `<text y="4.5">${here.length}</text>` : ''}</g>`;
+      })
+      .reverse() // dearest on top
+      .join('')}`;
+    whole.disabled = view.scale <= 1;
+  };
+
+  const drawPopup = async () => {
+    const shown = picked;
+    $('.picked', root).setAttribute('d', shown ? linePaths(shown.spots.flatMap(({ lines }) => lines).map((i) => network[i])) : '');
+    if (!shown) {
+      popup.hidden = true;
+      return;
+    }
+    const about = await Promise.all(shown.spots.map(({ id }) => describeConstraint(id)));
+    if (picked !== shown) return;
+    const where = ({ role, gen }) => (gen ? `Marked at ${gen}, which it holds back most.` : role === 'full' ? '' : `Marked at the line that ${role === 'trip' ? 'might trip' : 'is out of service'}.`);
+    const spread = limitsMap.view.scale < MOST_ZOOM && new Set(shown.spots.map(({ lat, lon }) => `${lat} ${lon}`)).size > 1;
+    setHtml(
+      popup,
+      `<div class="row"><b>${shown.spots.length > 1 ? `${shown.spots.length} limits here` : 'Network limit'}</b>${spread ? '<button type="button" class="button closer">Zoom in</button>' : ''}<button type="button" class="close" aria-label="Close">×</button></div>
+      ${shown.spots
+        .map((spot, i) => {
+          const { place, why } = about[i];
+          return `<a href="${limitLink(spot.id)}"><span class="row"><b>${escapeHtml(place || spot.id)}</b><span>${spot.id in costs ? roomCost(costs[spot.id]) : '<small>Not limiting</small>'}</span></span>
+            <span>${why ? escapeHtml(place ? why : `AEMO says: ${why}`) : 'No description on file for this one.'}</span>
+            <small>${escapeHtml([where(spot), place && spot.id].filter(Boolean).join(' '))}</small><span class="open">See details ›</span></a>`;
+        })
+        .join('')}`,
+    );
+    const closer = $('.closer', popup);
+    if (closer) closer.onclick = () => {
+      const [width, height] = MAP_SIZE;
+      const { x, y } = groupSpots(shown.spots, onScreen(limitsMap.view))[0];
+      pick(null);
+      show(zoomMap(limitsMap.view, 4, [x / width, y / height], [0.5, 0.5], MOST_ZOOM));
+    };
+    // On the half of the map that wasn't tapped
+    popup.classList.toggle('above', shown.y > MAP_SIZE[1] / 2);
+    if (popup.hidden) popup.scrollTop = 0;
+    popup.hidden = false;
+  };
+  const pick = (next) => {
+    picked = next;
+    popup.hidden = true;
+    return drawPopup();
+  };
+
+  const update = () => {
+    const now = Object.keys(costs).filter((id) => known[id]);
+    const rest = limitsMap.all ? Object.keys(known).filter((id) => !(id in costs)) : [];
+    spots = [...now, ...rest].map((id) => known[id]);
+    const paths = (ids) => linePaths([...new Set(ids.flatMap((id) => known[id].lines))].map((i) => network[i]));
+    $('.full', root).setAttribute('d', paths(now));
+    $('.other', root).setAttribute('d', paths(rest));
+    $('.others', node).hidden = !limitsMap.all;
+    choices.forEach((button, i) => button.setAttribute('aria-pressed', String(limitsMap.all === Boolean(i))));
+    const missing = Object.keys(costs).length - now.length;
+    $('.off-map', node).textContent = `Tap a mark or a line to see what it is.${missing ? ` ${missing} more ${missing > 1 ? "aren't" : "isn't"} on the map, as most of those apply to a whole region or keep the frequency steady.` : ''}`;
+    draw(limitsMap.view);
+    if (picked) drawPopup();
+  };
+
+  const saved = limitsMap.view;
+  const show = attachMapZoom(root, draw, zoomIn, zoomOut, { most: MOST_ZOOM });
+  if (saved.scale > 1) show(saved);
+  whole.addEventListener('click', () => show(WHOLE_MAP));
+  choices.forEach((button, i) =>
+    button.addEventListener('click', () => {
+      limitsMap.all = Boolean(i);
+      pick(null);
+      update();
+    }),
+  );
+  root.addEventListener('click', (event) => {
+    if (event.target.closest('.close')) return pick(null);
+    if (event.defaultPrevented || event.target.closest('.zoom, .popup')) return;
+    const box = root.getBoundingClientRect();
+    const [x, y] = [((event.clientX - box.left) / box.width) * MAP_SIZE[0], ((event.clientY - box.top) / box.height) * MAP_SIZE[1]];
+    // The nearest mark, as the areas around them overlap
+    const away = (group) => Math.hypot(group.x - x, group.y - y);
+    const [nearest] = groups.filter((group) => away(group) <= 20).sort((a, b) => away(a) - away(b));
+    const here = nearest?.spots ?? spotsOnLine(spots, network, onScreen(limitsMap.view), [x, y]);
+    pick(here.length ? { spots: here, x, y } : null);
+  });
+  root.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') pick(null);
+    const group = groups[event.target.closest('.spot')?.dataset.group];
+    if (!group || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    pick(group).then(() => $('.close', popup)?.focus());
+  });
+  return (next) => {
+    costs = next;
+    update();
+  };
+}
+
+let showLimits = null; // for the map on the page
+
 async function renderConstraints(isCurrent) {
   if (state.limit) return renderConstraint(isCurrent);
-  if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p>
+  if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p><div class="where"></div>
       <div class="extra"><p class="note">These network limits changed which generators ran. The dollar figure isn't a price anyone pays. It's what one more megawatt of room would have saved, each hour. Tap one to see where it is and who it holds back.</p>
       <details class="data-table"><summary>Why are they so high?</summary><p class="note">When a line is full, cheap generators behind it are held back and dearer ones elsewhere run instead. Generators can bid as low as -$1,000/MWh to be sure of running. If the region's price is $80, an extra megawatt from one of them saves $80 plus $1,000, so $1,080. Limits that affect several places at once can cost more.</p></details></div>
       <div class="limits"></div><div class="extra rest"></div>`;
-  const { time, main: first, rest, frequency } = await loadConstraints(state.at);
+  // The list works without its map
+  const [{ time, main: first, rest, frequency }, limits, network] = await Promise.all([loadConstraints(state.at), loadLimits().catch(() => null), loadNetwork().catch(() => null)]);
   if (!isCurrent()) return;
+  const where = $('.where');
+  if (limits && network) {
+    if (!where.childElementCount) showLimits = attachLimitsMap(where, limits, network);
+    showLimits(Object.fromEntries([...first, ...rest].map(({ id, cost }) => [id, cost])));
+  }
   updated(`Dispatch interval ${formatDateTime(time)}, NEM time`);
   const linkNames = (ids) => ids.map((id) => LINKS[id]).filter(Boolean).map(({ from, to }) => `${regionName(from)} – ${regionName(to)}`);
   const card = ({ id, cost: value, place, why, affects, links }) => {

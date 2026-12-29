@@ -170,6 +170,27 @@ nav a[aria-current] { color: #fff; }
 .map.network .full { stroke: var(--limit); stroke-width: 5; }
 .map.network .trip { stroke: var(--yellow); stroke-dasharray: 8 4; }
 .map.network .out { stroke-dasharray: 2 4; }
+.map.network .other { stroke: var(--blue); stroke-width: 2.5; }
+.map.network .picked { stroke: var(--text); stroke-width: 7; opacity: .55; }
+.spot { cursor: pointer; outline: none; }
+.spot:focus-visible circle:not(.hit) { stroke: var(--text); stroke-width: 3; }
+.spot circle { fill: var(--blue); stroke: var(--card); stroke-width: 2; }
+.spot.limiting circle { fill: var(--limit); }
+.spot .hit { fill: transparent !important; stroke: none; }
+.network .spot text { fill: #fff; stroke: none; font-size: 12px; text-anchor: middle; }
+.network .spot.limiting text { fill: var(--card); }
+.popup {
+  position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 8px; max-height: 58%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  padding: 4px 14px 10px; text-align: left; cursor: auto; box-shadow: 0 4px 16px #0006; border: 1px solid var(--rule);
+}
+.popup.above { top: 8px; bottom: auto; }
+.popup > .row { position: sticky; top: -4px; margin-right: -10px; background: var(--card); }
+.popup b { font-weight: 500; }
+.popup a { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--rule); color: inherit; text-decoration: none; overflow-wrap: anywhere; font-size: .92rem; }
+.popup a > span, .popup small { text-align: left; }
+.popup .closer { min-height: 36px; margin-left: auto; padding: 0 12px; font-size: .9rem; }
+.popup .open { color: var(--blue); }
+.popup .close { width: 44px; height: 40px; padding: 0; background: none; border: 0; color: inherit; font-size: 1.5rem; cursor: pointer; }
 .network .gen, .network .place { stroke: var(--card); stroke-width: 1.5; }
 .network .place { fill: var(--text); }
 .network text { fill: var(--text); font-size: 14px; font-weight: 500; paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
@@ -247,7 +268,7 @@ nav a[aria-current] { color: #fff; }
 .said .badge { color: inherit; }
 .said .badge.at-limit { color: var(--limit); }
 .said .badge.against { color: #15191e; }
-.choice .button[aria-current] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.choice .button:is([aria-current], [aria-pressed=true]) { background: var(--navy); border-color: var(--navy); color: #fff; }
 .said p { color: var(--muted); font-size: .92rem; }
 .extra .said { margin: 0; color: inherit; text-decoration: none; }
 .limits span { overflow-wrap: anywhere; }
@@ -309,6 +330,7 @@ th i { margin-right: 8px; vertical-align: -1px; }
 .map.network .zoom { right: auto; left: 0; }
 .zoom button:disabled { opacity: .45; cursor: default; }
 .key i.limit-key { width: 20px; background: var(--limit); }
+.key i.limit-key.other { background: var(--blue); }
 .key i.limit-key.trip { background: repeating-linear-gradient(90deg, var(--yellow) 0 6px, transparent 6px 9px); }
 .key i.limit-key.out { background: repeating-linear-gradient(90deg, var(--muted) 0 2px, transparent 2px 5px); }
 .key i.gen-key { width: 12px; height: 12px; border-radius: 50%; background: var(--solar); }

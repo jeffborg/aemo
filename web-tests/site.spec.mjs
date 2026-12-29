@@ -657,6 +657,44 @@ test('a constraint opens a map of its lines and the generators it holds back', a
   await expect(page.locator('main > .limits .card')).toHaveCount(2);
 });
 
+test('one map marks every constraint, and says what each one is', async ({ page }) => {
+  await page.goto('/#constraints');
+  const marks = page.locator('.where .spot');
+  const popup = page.locator('.popup');
+  await expect(marks).toHaveCount(1);
+  await expect(page.locator('.off-map')).toContainText("3 more aren't on the map");
+  await marks.click();
+  await expect(popup).toHaveText(/Network limit.*Gunnedah to Tamworth\s*\$1,083 per MW\s*It was as full as it can safely run\.\s*N>NIL_969/s);
+  await expect(page.locator('.network .picked')).toHaveAttribute('d', /^M/);
+  await popup.getByRole('button', { name: 'Close' }).click();
+  await expect(popup).toBeHidden();
+
+  await page.getByRole('button', { name: /^All \d+$/ }).click();
+  await expect.poll(() => marks.count()).toBeGreaterThan(8);
+  await page.locator('.spot.limiting').press('Enter');
+  await expect(popup).toContainText('limits here');
+  await expect(popup).toContainText('Not limiting');
+  await popup.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(popup).toBeHidden();
+  await expect(page.locator('.network')).toHaveClass(/zoomed/);
+
+  await page.locator('.spot.limiting').press('Enter');
+  await popup.getByRole('link', { name: /N>NIL_969/ }).click();
+  await expect(page.locator('h1')).toHaveText('Binding constraint');
+  await page.getByRole('link', { name: '‹ All binding constraints' }).click();
+  await expect(page.locator('.where .network')).toHaveClass(/zoomed/);
+  await page.getByRole('button', { name: 'Whole NEM' }).click();
+  await page.getByRole('button', { name: 'Limiting the market' }).click();
+  await expect(marks).toHaveCount(1);
+});
+
+test('the constraints are still listed without their map', async ({ page }) => {
+  await page.route('**/limits*.json', (route) => route.abort());
+  await page.goto('/#constraints');
+  await expect(page.locator('main > .limits .card')).toHaveCount(2);
+  await expect(page.locator('.where .network')).toHaveCount(0);
+});
+
 test('a constraint nobody has described still opens', async ({ page }) => {
   await page.goto('/#constraints/NEW%3Cb%3EONE');
   await expect(page.locator('.chart-title')).toHaveText('NEW<b>ONE');

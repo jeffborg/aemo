@@ -145,7 +145,7 @@ export function attachMapZoom(root, draw, zoomIn, zoomOut, { start = WHOLE_MAP, 
   };
 
   root.addEventListener('pointerdown', (event) => {
-    if (event.button || event.target.closest('button')) return;
+    if (event.button || event.target.closest('button, .popup')) return;
     if (!pointers.size) moved = false;
     else if (moved) root.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, place(event));
@@ -174,12 +174,12 @@ export function attachMapZoom(root, draw, zoomIn, zoomOut, { start = WHOLE_MAP, 
   root.addEventListener('dragstart', (event) => event.preventDefault());
   root.addEventListener('click', (event) => {
     // The end of a drag isn't a tap. Keyboard clicks have no detail.
-    if (moved && event.detail && !event.target.closest('button')) event.preventDefault();
+    if (moved && event.detail && !event.target.closest('button, .popup')) event.preventDefault();
   });
   root.addEventListener(
     'wheel',
     (event) => {
-      if (!event.ctrlKey) return;
+      if (!event.ctrlKey || event.target.closest('.popup')) return;
       event.preventDefault();
       show(zoomMap(view, Math.exp(-event.deltaY / 200), place(event), place(event), most));
     },
