@@ -263,6 +263,8 @@ dialog form > button { align-self: flex-end; min-height: 48px; padding: 0 20px; 
 .mark { stroke: var(--page); stroke-width: 1.5; }
 .plot .mark-label { fill: #15191e; font-size: 12px; font-weight: 700; }
 .dashed { stroke-dasharray: 5 4; }
+.outline { stroke: var(--page); stroke-width: 5; }
+.over { stroke-width: 2.5; }
 .layer { stroke: var(--page); stroke-width: 1; }
 .layer.faded { opacity: .4; }
 .dot { stroke: var(--page); stroke-width: 2; }
@@ -275,6 +277,7 @@ dialog form > button { align-self: flex-end; min-height: 48px; padding: 0 20px; 
 .tip-row b { margin-left: auto; padding-left: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tip i, .key i, th i { display: inline-block; flex: none; width: 14px; height: 4px; border-radius: 2px; }
 .tip i.block, .key i.block, th i { width: 12px; height: 12px; }
+i.dashes { background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px); border-radius: 0 !important; }
 th i { margin-right: 8px; vertical-align: -1px; }
 .hint { font-size: 14px !important; }
 .selection { fill: var(--blue); opacity: .25; }

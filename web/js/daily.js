@@ -69,6 +69,15 @@ const amount = (value) => `$${value.toLocaleString('en-AU')}`;
 /** Names for the price groups between steps: "Below $0", "$0 to $50", "Over $5,000". */
 export const groupNames = (steps) => [`Below ${amount(steps[0])}`, ...steps.slice(1).map((step, i) => `${amount(steps[i])} to ${amount(step)}`), `Over ${amount(steps.at(-1))}`];
 
+/** Demand and what local generators supplied, in a region or 'NEM': { demand: [[time, MW]], output }. */
+export function summariseDemand(data, day, region) {
+  const sum = (kind) =>
+    addUp((region === 'NEM' ? REGIONS : [region]).map((id) => data[kind][id]).filter(Boolean))
+      .map((value, i) => [intervalTime(day, i), value])
+      .filter(([, value]) => value !== null);
+  return { demand: sum('demand'), output: sum('output') };
+}
+
 /**
  * What was on offer in a region, or 'NEM': { groups, prices, peak }.
  * groups: [{ name, points: [[time, MW]], average, atPeak }], cheapest first.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addUp, groupNames, intervalTime, summariseBids, summariseErrors } from '../web/js/daily.js';
+import { addUp, groupNames, intervalTime, summariseBids, summariseDemand, summariseErrors } from '../web/js/daily.js';
 
 const DAY = Date.UTC(2026, 11, 28);
 const DATA = {
@@ -36,6 +36,12 @@ test('errors add up across regions, with the worst of each direction', () => {
 
 test('price groups are named from the steps between them', () => {
   assert.deepEqual(groupNames([0, 300, 5000]), ['Below $0', '$0 to $300', '$300 to $5,000', 'Over $5,000']);
+});
+
+test('demand and output add up across regions, leaving out gaps', () => {
+  const data = { demand: { NSW1: [10, null], VIC1: [5, 6] }, output: { NSW1: [8, 9], VIC1: [7, 7] } };
+  assert.deepEqual(summariseDemand(data, DAY, 'NEM'), { demand: [[intervalTime(DAY, 0), 15]], output: [[intervalTime(DAY, 0), 15], [intervalTime(DAY, 1), 16]] });
+  assert.deepEqual(summariseDemand(data, DAY, 'VIC1').demand.map(([, value]) => value), [5, 6]);
 });
 
 test('bids add up across regions, with what was on offer at the highest price', () => {

@@ -76,7 +76,7 @@ python3 tools/build_constraints.py
 
 ### Daily data
 
-AEMO's next-day files are too big for a phone (up to 330 MB unzipped), so `.github/workflows/daily.yml` boils each day down to about 65 KB and commits it to `web/data`, keeping 28 days. Cloudflare then publishes it with the site. To run it by hand:
+AEMO's next-day files are too big for a phone (up to 330 MB unzipped), so `.github/workflows/daily.yml` boils each day down to about 80 KB and commits it to `web/data`, keeping 28 days. Cloudflare then publishes it with the site. To run it by hand:
 
 ```bash
 python3 -m tools.build_daily

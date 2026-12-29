@@ -33,7 +33,14 @@ export function niceTicks(min, max, count = 6) {
 
 const linePath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 
-function drawLegend(root, { series, band, spans, stacked, onToggle }) {
+function lineSwatch({ color, dashed }) {
+  const swatch = html('i', dashed ? 'dashes' : '');
+  swatch.style.color = color;
+  swatch.style.background = dashed ? '' : color;
+  return swatch;
+}
+
+function drawLegend(root, { series, band, spans, stacked, lines = [], onToggle }) {
   if (series.length < 2 && !band && !spans?.ranges.length) return;
   const legend = html('div', 'legend');
   if (band) {
@@ -48,6 +55,11 @@ function drawLegend(root, { series, band, spans, stacked, onToggle }) {
     const swatch = html('i', 'block');
     swatch.style.background = spans.color;
     item.append(swatch, spans.name);
+    legend.append(item);
+  }
+  for (const line of lines) {
+    const item = html('span', 'key');
+    item.append(lineSwatch(line), line.name);
     legend.append(item);
   }
   for (const s of series) {
@@ -88,9 +100,10 @@ const charts = new WeakMap(); // root -> what its gestures need, updated on ever
  * clip:   [low, high] limits for the value axis; lines run off the plot beyond them
  * zoom:   [from, to] to show part of start..end; onZoom hears about changes
  * stacked: draw the series as stacked areas, first at the bottom
+ * lines:  [{ name, color, points, dashed: true or false }] to draw over stacked areas
  */
 export function drawChart(root, options) {
-  const { series, band, spans, marks: notes = [], stacked = false, clip = [-Infinity, Infinity], now, format, axis = format, label, onToggle } = options;
+  const { series, band, spans, marks: notes = [], stacked = false, lines = [], clip = [-Infinity, Infinity], now, format, axis = format, label, onToggle } = options;
   const limits = [options.start, options.end];
   const [start, end] = options.zoom ?? limits;
   root.replaceChildren();
@@ -127,7 +140,7 @@ export function drawChart(root, options) {
   }
 
   const values = stacked
-    ? [0, ...(layers.at(-1)?.points.filter((p) => times.includes(p[0])).map((p) => p[2]) ?? [])]
+    ? [0, ...(layers.at(-1)?.points.filter((p) => times.includes(p[0])).map((p) => p[2]) ?? []), ...lines.flatMap((line) => line.points.filter(([t]) => times.includes(t)).map(([, value]) => value))]
     : [...measured.flatMap((s) => s.points), ...(band?.points.flatMap(([t, a, b]) => [[t, a], [t, b]]) ?? [])]
         .filter(([t]) => times.includes(t))
         .map(([, value]) => value);
@@ -185,6 +198,11 @@ export function drawChart(root, options) {
   if (band?.points.length) marks.append(area(band.points, band.color, 'band'));
   const areas = new Map((visible.length ? layers : []).map((layer) => [layer.series, area(layer.points, layer.series.color, 'layer')]));
   marks.append(...areas.values());
+  for (const { points, color, dashed } of lines) {
+    const d = linePath(points.map((p) => [x(p[0]), y(p[1])]));
+    // Outlined, to stand out from whichever areas it crosses
+    marks.append(svg('path', { d, class: 'line outline' }), svg('path', { d, stroke: color, class: dashed ? 'line over dashed' : 'line over' }));
+  }
   if (!stacked) {
     for (const s of visible) {
       for (const { points, dashed } of splitDashed(s)) {
@@ -253,6 +271,13 @@ export function drawChart(root, options) {
       if (!stacked) readings.append(svg('circle', { cx: x(time), cy: y(Math.min(Math.max(value, low), high)), r: 4, fill: s.color, class: 'dot' }));
     }
     if (stacked) add('Total', 'transparent', format(total));
+    for (const line of lines) {
+      const value = line.points.find(([t]) => t === time)?.[1];
+      if (value === undefined) continue;
+      const row = html('div', 'tip-row');
+      row.append(lineSwatch(line), html('span', '', line.name), html('b', '', format(value)));
+      tip.append(row);
+    }
     const range = band?.points.find((p) => p[0] === time);
     if (range) add(band.short, band.color, `${format(range[1])} – ${format(range[2])}`);
     tip.hidden = false;
@@ -323,14 +348,15 @@ export function drawChart(root, options) {
   details.addEventListener('toggle', () => {
     if (!details.open || details.querySelector('table')) return;
     const table = html('table');
+    const columns = [...visible, ...lines].map(({ name, points }) => ({ name, values: new Map(points) }));
     const head = table.createTHead().insertRow();
-    for (const name of ['Time', ...visible.map((s) => s.name)]) head.append(html('th', '', name));
+    for (const name of ['Time', ...columns.map((s) => s.name)]) head.append(html('th', '', name));
     const body = table.createTBody();
     for (const time of allTimes) {
       const row = body.insertRow();
       row.insertCell().textContent = formatDateTime(time);
-      for (const s of visible) {
-        const value = lookup.get(s).get(time);
+      for (const { values: readings } of columns) {
+        const value = readings.get(time);
         row.insertCell().textContent = value === undefined ? '–' : format(value);
       }
     }

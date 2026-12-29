@@ -783,6 +783,7 @@ test('pointing at a stacked chart picks out that band in the tooltip', async ({ 
   await at(box.y + box.height - 42);
   await expect(pointed).toHaveCount(1);
   await expect(pointed).toContainText('Below $0');
+  await expect(page.locator('.tip').first()).toContainText(/Demand5,500 MW.*NSW output6,100 MW/);
   await expect(plot.locator('.layer.faded')).toHaveCount(5);
 
   // Above the stack there is no band to name
@@ -800,7 +801,10 @@ test('generator bids show what was on offer at each price', async ({ page }) => 
   await expect(page.locator('.chart.prices .line')).toHaveCount(1);
   await expect(page.locator('.extra tr', { hasText: '$300 to $5,000' })).toHaveText(/300 MW\s*300 MW/);
   await expect(page.locator('.extra')).toContainText("12:25 had the day's highest price: $900.00 in SA");
+  await expect(page.locator('.chart').first().locator('.over')).toHaveCount(2);
+  await expect(page.locator('.legend').first()).toContainText('SA output');
   await page.getByRole('button', { name: 'Over $5,000' }).click();
+  await expect(page.locator('.over')).toHaveCount(0);
   await expect(page.locator('.layer')).toHaveCount(5);
   await page.locator('#tabs').getByRole('button', { name: 'NEM' }).click();
   await expect(page.locator('.chart.prices .line')).toHaveCount(5);

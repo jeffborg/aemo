@@ -25,7 +25,7 @@ import {
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
 import { PRICE_CAP, loadConstraints, loadLimitReason } from './constraints.js';
-import { loadDaily, loadDays, summariseBids, summariseErrors, tradingDay } from './daily.js';
+import { loadDaily, loadDays, summariseBids, summariseDemand, summariseErrors, tradingDay } from './daily.js';
 import { loadForecastRange } from './forecasts.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
@@ -885,13 +885,17 @@ async function renderBids(isCurrent) {
   const days = await loadDays('bids');
   if (!isCurrent()) return;
   const day = days.includes(state.day) ? state.day : days.at(-1);
-  const data = await loadDaily('bids', day);
+  // The chart is still worth having without the demand lines
+  const [data, demand] = await Promise.all([loadDaily('bids', day), loadDaily('demand', day).catch(() => null)]);
   if (!isCurrent()) return;
   chartPage(`${scope()} generation on offer, by bid price`, `<h2 class="chart-title">Energy price ($/MWh)</h2><div class="chart prices"></div>${dataDayPicker(days, day)}`);
   watchDataDay();
   const { groups, prices, peak } = summariseBids(data, day, region);
   const [start, end] = tradingDay(day);
   updated(`Trading day from ${formatDateTime(start)} to ${formatDateTime(end)}`);
+  // With a band switched off, the stack no longer shows where demand lands
+  const whole = groups.every((_, i) => !state.shown.has(`-bid${i}`));
+  const supplied = demand && whole ? summariseDemand(demand, day, region) : null;
   drawTogether(
     [
       {
@@ -900,6 +904,12 @@ async function renderBids(isCurrent) {
         stacked: true,
         format: mw,
         series: groups.map(({ name, points }, i) => ({ id: `-bid${i}`, name, color: `var(--bid-${i})`, points, hidden: state.shown.has(`-bid${i}`) })),
+        lines: supplied
+          ? [
+              { name: 'Demand', color: 'var(--orange)', points: supplied.demand },
+              { name: `${scope()} output`, color: 'var(--orange)', points: supplied.output, dashed: true },
+            ]
+          : [],
         onToggle: toggle,
       },
       {
@@ -919,6 +929,7 @@ async function renderBids(isCurrent) {
       <tr class="total"><th>Total</th><td>${mw(total((group) => group.average))}</td>${peak ? `<td>${mw(total((group) => group.atPeak))}</td>` : ''}</tr></tbody>
     </table>
     ${peak ? `<p class="note">${formatTime(peak.time)} had the day's highest price: ${dollars(peak.price)} in ${regionName(peak.region)}.</p>` : ''}
+    ${supplied ? `<p class="note">The dashed line is what ${scope()}'s own generators supplied, and the band it runs through is usually close to the price. Demand can sit apart from it because of ${region === 'NEM' ? 'battery charging and network losses' : 'imports, exports and battery charging'}. The price can still land in another band when lines are full${region === 'NEM' ? '' : ' or a generator in another region sets it'}.</p>` : ''}
     <p class="note">Generators bid how much they'll supply at each price, and AEMO uses the cheapest first. When little is on offer at middling prices, a small change in demand can make the price jump. Below $0 means they'd rather pay than switch off.</p>
     <p class="note">This counts what each large generator and battery had available, using the bid in force at the time. Imports aren't included, and neither is charging. Bids are adjusted for each generator's network losses, so they compare with the regional price. AEMO publishes them the next morning. All times are NEM time.</p>`;
 }
