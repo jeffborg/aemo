@@ -84,6 +84,16 @@ class BuildDailyTests(unittest.TestCase):
         self.assertEqual([group[1] for group in stack["NSW1"]], [200, 0, 50, 0, 0, 0])
         self.assertEqual(sum(group[2] for group in stack["NSW1"]), 0)
 
+    def test_demand_and_local_output_come_from_the_pricing_run(self):
+        data = zipped(
+            "I,DREGION,,3,SETTLEMENTDATE,REGIONID,INTERVENTION,TOTALDEMAND,DISPATCHABLEGENERATION\n"
+            'D,DREGION,,3,"2026/12/28 04:05:00",NSW1,0,8896.97,9410.94\n'
+            'D,DREGION,,3,"2026/12/28 04:05:00",NSW1,1,1,1\n'
+        )
+        found = build_daily.read_demand("20261228", data)
+        self.assertEqual(found["demand"]["NSW1"][:2], [8897, None])
+        self.assertEqual(found["output"]["NSW1"][:2], [9411, None])
+
     def test_file_names_with_and_without_a_time(self):
         listing = b'HREF="/a/PUBLIC_PRICES_202612280000_20261229040502.zip" HREF="/a/PUBLIC_NEXT_DAY_DISPATCH_20261227_0000000556460628.zip"'
         with mock.patch.object(build_daily, "fetch", lambda _: listing):

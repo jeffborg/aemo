@@ -312,6 +312,10 @@ export function dailyData(url) {
     const each = (make) => Object.fromEntries(REGIONS.map((r) => [r, make(r)]));
     return { steps: [0, 50, 100, 300, 5000], bands: each(() => [5000, 1000, 200, 100, 300, 400].map(all)), price: each((r) => all(PRICE[r]).with(100, r === 'SA1' ? 900 : 50)) };
   }
+  if (path.startsWith('demand/')) {
+    const each = (value) => Object.fromEntries(REGIONS.map((r) => [r, Array.from({ length: 288 }, () => value)]));
+    return { demand: each(5500), output: each(6100) };
+  }
   if (path.startsWith('errors/')) {
     const solar = flat(0).map((value, i) => (value === null ? null : i < 95 ? 50 : -10));
     return {

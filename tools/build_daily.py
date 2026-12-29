@@ -136,6 +136,16 @@ def read_prices(day: str, prices: bytes) -> dict[str, list]:
     return dict(sorted(found.items()))
 
 
+def read_demand(day: str, prices: bytes) -> dict[str, dict[str, list]]:
+    """{"demand" or "output": {region: MW for each interval}}. Output is what the region's own generators were to supply."""
+    found: dict[str, dict[str, list]] = {"demand": {}, "output": {}}
+    for row in table_rows(prices, "DREGION,"):
+        if row["INTERVENTION"] == "0":
+            for name, column in (("demand", "TOTALDEMAND"), ("output", "DISPATCHABLEGENERATION")):
+                found[name].setdefault(row["REGIONID"], [None] * INTERVALS)[interval_index(day, row["SETTLEMENTDATE"])] = round(float(row[column]))
+    return {name: dict(sorted(regions.items())) for name, regions in found.items()}
+
+
 def published(folder: str) -> dict[str, str]:
     """{day: link} for the zips in a folder. A later reissue wins."""
     listing = fetch(f"{CURRENT}{folder}/").decode("utf-8", "replace")
@@ -167,10 +177,15 @@ def build_bids(day: str, links: dict[str, dict[str, str]], units: dict) -> dict:
     return {"steps": PRICE_STEPS, "bands": bid_stack(day, dispatch, bids, factors), "price": read_prices(day, prices)}
 
 
+def build_demand(day: str, links: dict[str, dict[str, str]], units: dict) -> dict:
+    return read_demand(day, fetch(links["Public_Prices"][day]))
+
+
 # What to make, and the folders each needs
 REPORTS = {
     "errors": (build_errors, ["Next_Day_Dispatch"]),
     "bids": (build_bids, ["Next_Day_Dispatch", "Next_Day_Offer_Energy_SPARSE", "Public_Prices"]),
+    "demand": (build_demand, ["Public_Prices"]),
 }
 
 
