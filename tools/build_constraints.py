@@ -74,8 +74,8 @@ def definitions(data: bytes, wanted: set[str]) -> dict[str, list[str]]:
     return found
 
 
-def monthly_archives():
-    """Each month's new and changed constraints, oldest first."""
+def monthly_archives(table: str = "GENCONDATA"):
+    """Each month's new and changed rows of a table, oldest first. GENCONDATA is the constraints themselves."""
     today = date.today()
     for year in range(FIRST_YEAR, today.year + 1):
         for month in range(1, 13):
@@ -83,7 +83,7 @@ def monthly_archives():
                 return
             folder = f"{ARCHIVE}{year}/MMSDM_{year}_{month:02}/MMSDM_Historical_Data_SQLLoader/DATA/"
             stamp = f"{year}{month:02}010000"
-            for name in (f"PUBLIC_ARCHIVE%23GENCONDATA%23FILE01%23{stamp}.zip", f"PUBLIC_DVD_GENCONDATA_{stamp}.zip"):
+            for name in (f"PUBLIC_ARCHIVE%23{table}%23FILE01%23{stamp}.zip", f"PUBLIC_DVD_{table}_{stamp}.zip"):
                 try:
                     yield fetch(folder + name)
                     break

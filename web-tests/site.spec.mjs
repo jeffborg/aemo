@@ -635,6 +635,30 @@ test('binding constraints are explained, and linked to the interconnector they l
   await expect(page.locator('.rest .card').first()).toHaveText(/SVML_ZERO\s*Over the cap/);
 });
 
+test('a constraint opens a map of its lines and the generators it holds back', async ({ page }) => {
+  await page.goto('/#constraints');
+  await page.locator('main > .limits .card').first().click();
+  await expect(page).toHaveURL(/#constraints\/N%3ENIL_969$/);
+  await expect(page.locator('h1')).toHaveText('Binding constraint');
+  await expect(page.locator('.chart-title').first()).toHaveText('Gunnedah to Tamworth');
+  await expect(page.locator('.said')).toContainText('At 17:10, more room was worth $1,083 per MW.');
+  await expect(page.locator('.network .full')).toHaveAttribute('d', /^M/);
+  await expect(page.locator('.network text')).toHaveText(['Gunnedah', 'Tamworth']);
+  await expect(page.locator('.held tr').first()).toHaveText(/Gunnedah Solar Farm\s*Large solar\s*100%/);
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.locator('.network')).toHaveClass(/zoomed/);
+  await page.getByRole('link', { name: '‹ All binding constraints' }).click();
+  await expect(page.locator('main > .limits .card')).toHaveCount(2);
+});
+
+test('a constraint nobody has described still opens', async ({ page }) => {
+  await page.goto('/#constraints/NEW%3Cb%3EONE');
+  await expect(page.locator('.chart-title')).toHaveText('NEW<b>ONE');
+  await expect(page.locator('.said')).toContainText('No description on file');
+  await expect(page.locator('.said')).toContainText('$50 per MW');
+  await expect(page.locator('.network')).toHaveCount(0);
+});
+
 test('all markets show in one grid, and open their charts', async ({ page }) => {
   await page.goto('/#prices');
   await page.locator('main').getByRole('link', { name: 'All markets' }).click();
@@ -828,9 +852,9 @@ test('icons stay small, whatever they are called', async ({ page }) => {
 });
 
 test('no sideways scrolling on any view', async ({ page }) => {
-  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'errors', 'bids', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
+  for (const view of ['home', 'demand', 'supply', 'prices', 'prices/NEM', 'prices/NEM/cumulative', 'prices/NEM/average', 'notices', 'reserve', 'summary', 'accuracy', 'links', 'links/V-SA', 'constraints', 'constraints/N%3ENIL_969', 'grid', 'forecasts', 'forecasts/NSW1/demand', 'errors', 'bids', 'stations', 'stations/NEM/Bayswater%20Power%20Station']) {
     await page.goto(`/#${view}`);
-    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', grid: '.grid-table td', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
+    await expect(page.locator({ home: '.tiles', prices: '.tiles', notices: '.notices .card', links: '.flows .card', constraints: '.limits .card', 'constraints/N%3ENIL_969': '.network', grid: '.grid-table td', stations: '.stations .card' }[view] ?? '.plot').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
 });
