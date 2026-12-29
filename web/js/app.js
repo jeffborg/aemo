@@ -31,12 +31,12 @@ import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
 import { attachMenu } from './menu.js';
-import { MAP_SIZE, ROLES, frame, linePaths, loadLimit, loadNetwork, placeNames } from './network.js';
+import { MAP_SIZE, MOST_ZOOM, ROLES, STATES_TRANSFORM, frame, linePaths, loadLimit, loadNetwork, onScreen, placeNames, townsAt } from './network.js';
 import { attachPast, dayOf } from './past.js';
 import { loadDayNotices, loadNotices, priceEvents } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
-import { attachMapZoom, attachTextZoom } from './zoom.js';
+import { WHOLE_MAP, attachMapZoom, attachTextZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
@@ -169,7 +169,9 @@ async function renderHome(isCurrent) {
         <a class="button" href="#reserve">${icon('chart')} Week-ahead reserve</a>
       </p>`;
     const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
-    attachMapZoom($('.map'), $('.stage'), zoomIn, zoomOut);
+    const stage = $('.stage');
+    const move = ({ scale, x, y }) => (stage.style.transform = scale > 1 ? `translate(${x * 100}%, ${y * 100}%) scale(${scale})` : '');
+    attachMapZoom($('.map'), move, zoomIn, zoomOut);
     $('#look-back').addEventListener('click', () => newest && goTo(newest.time - 5 * MINUTE));
     drawMap();
   }
@@ -1131,25 +1133,53 @@ const roomCost = (value) => (value > PRICE_CAP ? 'Over the cap' : `$${Math.round
 
 const ROLE_NAMES = { full: 'The line it protects', trip: 'The line that might trip', out: 'Out of service' };
 
+const placedGens = ({ gens = [] }) => gens.filter((gen) => gen.length > 3);
+
 /** The lines a constraint is about, over the rest of the network, with the generators it holds back. */
 function limitMap(limit, network) {
-  const view = frame(limit, network);
-  if (!view) return '';
+  if (!frame(limit, network)) return '';
   const same = (role) => role !== 'full' && limit[role]?.lines.every((i) => limit.full?.lines.includes(i));
   const roles = ROLES.filter((role) => limit[role] && !same(role));
-  const places = Object.values(Object.fromEntries(roles.toReversed().flatMap((role) => limit[role].places).map((place) => [place[0], place])));
-  const placed = (limit.gens ?? []).filter((gen) => gen.length > 3);
-  const [width, height] = MAP_SIZE;
   const big = ([kv]) => kv >= 220;
-  return `<div class="map network"><div class="stage"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Map of the lines and generators this limit is about">
-      <path class="grid-line" d="${linePaths(network.filter((line) => !big(line)), view)}"/><path class="grid-line big" d="${linePaths(network.filter(big), view)}"/>
-      ${roles.map((role) => `<path class="limit-line ${role}" d="${linePaths(limit[role].lines.map((i) => network[i]), view)}"/>`).join('')}
-      ${placed.map(([name, fuel, share, lat, lon]) => `<circle class="gen" cx="${view.x(lon).toFixed(1)}" cy="${view.y(lat).toFixed(1)}" r="${4 + share / 25}" style="fill:var(--${fuel})"><title>${escapeHtml(name)}</title></circle>`).join('')}
-      ${placeNames(places, view).map(({ name, x, y, left, top }) => `<circle class="place" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4"/>${name ? `<text x="${left.toFixed(1)}" y="${(top + 13).toFixed(1)}">${escapeHtml(name)}</text>` : ''}`).join('')}
-    </svg></div><div class="zoom"><button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button></div></div>
+  return `<div class="map network"><svg viewBox="0 0 ${MAP_SIZE.join(' ')}" role="img" aria-label="Map of the lines and generators this limit is about">
+      <g class="world"><g transform="${STATES_TRANSFORM}">${Object.values(STATE_PATHS).map((path) => `<path class="state" d="${path}"/>`).join('')}</g>
+      <path class="grid-line" d="${linePaths(network.filter((line) => !big(line)))}"/><path class="grid-line big" d="${linePaths(network.filter(big))}"/>
+      ${roles.map((role) => `<path class="limit-line ${role}" d="${linePaths(limit[role].lines.map((i) => network[i]))}"/>`).join('')}</g><g class="marks"></g>
+    </svg><div class="zoom"><button type="button" class="whole">Whole NEM</button><button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button></div></div>
     <div class="legend">${roles.toReversed().map((role) => `<span class="key"><i class="limit-key ${role}"></i>${ROLE_NAMES[role]}</span>`).join('')}
-      ${placed.length ? '<span class="key"><i class="gen-key"></i>Generators it holds back</span>' : ''}</div>
+      ${placedGens(limit).length ? '<span class="key"><i class="gen-key"></i>Generators it holds back</span>' : ''}</div>
     ${limit.trip && same('trip') ? '<p class="note beside">The line that might trip runs beside the one it protects.</p>' : ''}`;
+}
+
+/** Zooming moves the lines, but dots and names are redrawn so they stay the same size. */
+function attachLimitMap(limit, network) {
+  const root = $('.map.network');
+  if (!root) return;
+  const start = frame(limit, network);
+  const [width, height] = MAP_SIZE;
+  const places = Object.values(Object.fromEntries(ROLES.toReversed().flatMap((role) => limit[role]?.places ?? []).map((place) => [place[0], place])));
+  const [whole, zoomOut, zoomIn] = root.querySelectorAll('.zoom button');
+  const draw = (view) => {
+    const { x, y } = onScreen(view);
+    const far = view.scale < Math.min(start.scale / 2.5, 5);
+    root.classList.toggle('far', far);
+    $('.world', root).setAttribute('transform', `translate(${view.x * width} ${view.y * height}) scale(${view.scale})`);
+    const near = far ? [] : places;
+    const towns = townsAt(view.scale).filter(([name]) => !near.some((place) => place[0] === name));
+    const named = placeNames([...near, ...towns], { x, y });
+    const spot = ({ name, x: cx, y: cy, left, top }, i) => {
+      const kind = i < near.length ? 'place' : 'town';
+      if (kind === 'town' && !name) return '';
+      return `<circle class="${kind}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${kind === 'place' ? 4 : 2.5}"/>${name ? `<text class="${kind}-name" x="${left.toFixed(1)}" y="${(top + 13).toFixed(1)}">${escapeHtml(name)}</text>` : ''}`;
+    };
+    const middle = [(0.5 - start.x) / start.scale, (0.5 - start.y) / start.scale];
+    $('.marks', root).innerHTML = `${placedGens(limit).map(([name, fuel, share, lat, lon]) => `<circle class="gen" cx="${x(lon).toFixed(1)}" cy="${y(lat).toFixed(1)}" r="${(4 + share / 25) * (far ? 0.6 : 1)}" style="fill:var(--${fuel})"><title>${escapeHtml(name)}</title></circle>`).join('')}
+      ${named.map(spot).join('')}
+      ${far ? `<circle class="here" cx="${((middle[0] * view.scale + view.x) * width).toFixed(1)}" cy="${((middle[1] * view.scale + view.y) * height).toFixed(1)}" r="${Math.max(14, (Math.min(width, height) / 2) * (view.scale / start.scale)).toFixed(1)}"/>` : ''}`;
+    whole.textContent = view.scale > 1 ? 'Whole NEM' : 'Zoom to it';
+  };
+  const show = attachMapZoom(root, draw, zoomIn, zoomOut, { start, most: MOST_ZOOM });
+  whole.addEventListener('click', () => show(whole.textContent === 'Whole NEM' ? WHOLE_MAP : start));
 }
 
 function heldBack({ gens = [], count = 0 }) {
@@ -1171,8 +1201,7 @@ async function renderConstraint(isCurrent) {
       <div class="extra">${limit || wording ? heldBack(limit ?? {}) : ''}
       ${wording ? `<details class="data-table"><summary>AEMO's own description</summary><p class="note">${escapeHtml(wording)}</p><p class="note">${[id, affects].filter(Boolean).map(escapeHtml).join(' · ')}</p></details>` : ''}
       <p class="note">Lines are matched by name to <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>, so a few may be wrong or missing. Parallel lines can look like one.</p></div>`;
-    const buttons = document.querySelectorAll('.map .zoom button');
-    if (buttons.length) attachMapZoom($('.map'), $('.stage'), buttons[1], buttons[0]);
+    if (limit && network) attachLimitMap(limit, network);
   }
   const { time, main: first, rest } = await loadConstraints(state.at);
   if (!isCurrent()) return;

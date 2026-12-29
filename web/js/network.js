@@ -19,12 +19,44 @@ export const loadNetwork = () => load('network.json');
 
 export const ROLES = ['out', 'trip', 'full']; // in drawing order, so the main one is on top
 export const MAP_SIZE = [440, 400];
+export const MOST_ZOOM = 100;
 const LEAST_SPAN = 500; // about 50 km, so a short line still has something around it
 const MOST_SPAN = 6000;
 
+// The whole NEM fits the map before any zooming. Places are in thousandths of a degree.
+const MIDDLE = [-27000, 143500];
+const SCALE = MAP_SIZE[1] / 34500;
+const SQUASH = 0.86; // a degree east is shorter than one north
+export const project = {
+  x: (lon) => MAP_SIZE[0] / 2 + (lon - MIDDLE[1]) * SQUASH * SCALE,
+  y: (lat) => MAP_SIZE[1] / 2 - (lat - MIDDLE[0]) * SCALE,
+};
+/** Moves the state outlines, where 129°E is 3 and 26°S is 310, into place. */
+export const STATES_TRANSFORM = `translate(${project.x(129000)} ${project.y(-26000)}) scale(${(1000 / 17.333) * SQUASH * SCALE} ${50 * SCALE}) translate(-3 -310)`;
+
+/** Where things land on the map in a zoomed view of it. */
+export const onScreen = ({ scale, x, y }) => ({
+  x: (lon) => project.x(lon) * scale + x * MAP_SIZE[0],
+  y: (lat) => project.y(lat) * scale + y * MAP_SIZE[1],
+});
+
+// Biggest first, as they are named in this order while there is room
+export const TOWNS = [
+  ['Sydney', -33870, 151210], ['Melbourne', -37810, 144960], ['Brisbane', -27470, 153030], ['Adelaide', -34930, 138600], ['Hobart', -42880, 147330],
+  ['Canberra', -35280, 149130], ['Townsville', -19260, 146820], ['Cairns', -16920, 145770], ['Rockhampton', -23380, 150510], ['Launceston', -41430, 147140],
+  ['Newcastle', -32930, 151780], ['Mildura', -34190, 142160], ['Broken Hill', -31960, 141470], ['Dubbo', -32250, 148600], ['Wagga Wagga', -35110, 147370],
+  ['Tamworth', -31090, 150930], ['Port Augusta', -32490, 137770], ['Mount Gambier', -37830, 140780], ['Mackay', -21140, 149190], ['Toowoomba', -27560, 151950],
+  ['Bendigo', -36760, 144280], ['Albury', -36080, 146920], ['Coffs Harbour', -30300, 153110], ['Mount Isa', -20730, 139490], ['Roma', -26570, 148790],
+  ['Bourke', -30090, 145940], ['Port Lincoln', -34730, 135860], ['Ballarat', -37560, 143850], ['Horsham', -36710, 142200], ['Orange', -33280, 149100],
+  ['Moree', -29460, 149850], ['Armidale', -30510, 151670], ['Gladstone', -23840, 151260], ['Bundaberg', -24870, 152350], ['Traralgon', -38200, 146540],
+  ['Griffith', -34290, 146050], ['Parkes', -33140, 148170], ['Port Macquarie', -31430, 152910], ['Lismore', -28810, 153280], ['Renmark', -34170, 140750],
+];
+/** Capitals and big towns only, until there is room for the rest. */
+export const townsAt = (scale) => TOWNS.slice(0, scale < 2 ? 6 : scale < 4 ? 20 : TOWNS.length);
+
 const pointsOf = ([, ...values]) => Array.from({ length: values.length / 2 }, (_, i) => [values[2 * i], values[2 * i + 1]]);
 
-/** The part of the world to show, as { x, y } functions from thousandths of a degree to the map, or null with too little to show. */
+/** The view to open with, as { scale, x, y } for the map zoom, or null with too little to show. */
 export function frame(limit, network) {
   const lines = ROLES.flatMap((role) => limit[role]?.lines ?? []).flatMap((i) => pointsOf(network[i]));
   const placed = (limit.gens ?? []).filter((gen) => gen.length > 3);
@@ -41,25 +73,17 @@ export function frame(limit, network) {
   if (Math.max(high - low, right - left) < MOST_SPAN) points = wider;
 
   const [south, north, west, east] = spread(points);
-  const squash = Math.cos((((south + north) / 2000) * Math.PI) / 180);
   const [width, height] = MAP_SIZE;
-  const scale = Math.min(width / Math.max((east - west) * squash * 1.35, LEAST_SPAN), height / Math.max((north - south) * 1.35, LEAST_SPAN));
-  const [middleLat, middleLon] = [(south + north) / 2, (west + east) / 2];
-  return { x: (lon) => width / 2 + (lon - middleLon) * squash * scale, y: (lat) => height / 2 - (lat - middleLat) * scale };
+  const across = Math.max((east - west) * SQUASH * 1.35, LEAST_SPAN) * SCALE;
+  const down = Math.max((north - south) * 1.35, LEAST_SPAN) * SCALE;
+  const scale = Math.max(Math.min(width / across, height / down), 1);
+  const offset = (middle) => Math.min(Math.max(0.5 - middle * scale, 1 - scale), 0);
+  return { scale, x: offset(project.x((west + east) / 2) / width), y: offset(project.y((south + north) / 2) / height) };
 }
 
-/** SVG path data for some lines, leaving out any wholly off the map. */
-export function linePaths(lines, { x, y }) {
-  const [width, height] = MAP_SIZE;
-  return lines
-    .map((line) => pointsOf(line).map(([lat, lon]) => [x(lon), y(lat)]))
-    .filter((points) => {
-      const [xs, ys] = [0, 1].map((axis) => points.map((point) => point[axis]));
-      return Math.max(...xs) > 0 && Math.min(...xs) < width && Math.max(...ys) > 0 && Math.min(...ys) < height;
-    })
-    .map((points) => `M${points.map((point) => point.map((value) => value.toFixed(1)).join(' ')).join('L')}`)
-    .join('');
-}
+/** SVG path data for some lines, on the whole map. */
+export const linePaths = (lines) =>
+  lines.map((line) => `M${pointsOf(line).map(([lat, lon]) => `${project.x(lon).toFixed(3)} ${project.y(lat).toFixed(3)}`).join('L')}`).join('');
 
 /** Put a name beside each place, on whichever side is free: [{ name, x, y, left, top }]. Ones with no room get no name. */
 export function placeNames(places, { x, y }) {

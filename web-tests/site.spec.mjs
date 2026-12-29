@@ -643,10 +643,16 @@ test('a constraint opens a map of its lines and the generators it holds back', a
   await expect(page.locator('.chart-title').first()).toHaveText('Gunnedah to Tamworth');
   await expect(page.locator('.said')).toContainText('At 17:10, more room was worth $1,083 per MW.');
   await expect(page.locator('.network .full')).toHaveAttribute('d', /^M/);
-  await expect(page.locator('.network text')).toHaveText(['Gunnedah', 'Tamworth']);
+  await expect(page.locator('.network .place-name')).toHaveText(['Gunnedah', 'Tamworth']);
   await expect(page.locator('.held tr').first()).toHaveText(/Gunnedah Solar Farm\s*Large solar\s*100%/);
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect(page.locator('.network')).toHaveClass(/zoomed/);
+  await page.getByRole('button', { name: 'Whole NEM' }).click();
+  await expect(page.locator('.network .here')).toBeVisible();
+  await expect(page.locator('.network .town-name', { hasText: 'Sydney' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Zoom to it' }).click();
+  await expect(page.locator('.network .place-name')).toHaveCount(2);
   await page.getByRole('link', { name: '‹ All binding constraints' }).click();
   await expect(page.locator('main > .limits .card')).toHaveCount(2);
 });
