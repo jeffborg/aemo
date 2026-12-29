@@ -18,7 +18,7 @@ The current 5 minute price takes a faster route (`web/js/live.js`): from the mom
 | Supply | `Dispatch_SCADA`, `ROOFTOP_PV/ACTUAL` |
 | Notices | `Market_Notice` |
 | Interconnectors | Dashboard API and `DispatchIS_Reports` |
-| Binding constraints | `DispatchIS_Reports` |
+| Binding constraints, and where each one is | `DispatchIS_Reports` |
 | Forecasts against actual | `PredispatchIS_Reports`, `Public_Prices`, `TradingIS_Reports`, `DispatchIS_Reports` |
 | Output against target | `Next_Day_Dispatch`, boiled down once a day |
 | Generator bids | `Next_Day_Offer_Energy_SPARSE`, `Next_Day_Dispatch` and `Public_Prices`, boiled down once a day |
@@ -72,6 +72,12 @@ python3 tools/build_units.py
 
 ```bash
 python3 tools/build_constraints.py
+```
+
+`web/network.json` and `web/limits.json` place those constraints on a map: the high-voltage lines, which of them each constraint is about, and the generators it holds back. The lines are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. AEMO names lines in free text, so they are matched by name and checked against line numbers; add odd spellings to `ALIASES`. Run this after the one above:
+
+```bash
+python3 -m tools.build_network
 ```
 
 ### Daily data

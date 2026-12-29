@@ -106,6 +106,12 @@ export function describeConstraints({ time, binding, setBy }, known) {
   return { time, main: all.filter(isMain), rest: all.filter((each) => !isMain(each)), frequency: all.filter(({ id }) => isFrequency(id)).length };
 }
 
+/** What a constraint is for, whether or not it's limiting anything: { place, why, affects, wording }. */
+export async function describeConstraint(id) {
+  const [wording, affects] = (await loadDescriptions())[id] ?? [];
+  return { affects, wording, ...(wording ? explain(wording) : { place: '', why: '' }) };
+}
+
 /** For the interval at `at`, or the latest. */
 const loadBinding = (at) =>
   at ? readInterval('DispatchIS_Reports', 'DISPATCHIS_', at, TABLES, bindingConstraints) : readLatest('DispatchIS_Reports', TABLES, bindingConstraints);

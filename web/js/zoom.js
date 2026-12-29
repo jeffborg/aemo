@@ -108,19 +108,20 @@ export const WHOLE_MAP = { scale: 1, x: 0, y: 0 };
  * Zoom a map so the point that was under `from` ends up under `to`, without leaving
  * a gap at the edges. Offsets and points are fractions of the map's size.
  */
-export function zoomMap({ scale, x, y }, factor, from = [0.5, 0.5], to = from) {
-  const next = Math.min(Math.max(scale * factor, 1), MAX_SCALE);
+export function zoomMap({ scale, x, y }, factor, from = [0.5, 0.5], to = from, most = MAX_SCALE) {
+  const next = Math.min(Math.max(scale * factor, 1), most);
   const offset = (old, a, b) => Math.min(Math.max(b - ((a - old) / scale) * next, 1 - next), 0);
   return { scale: next, x: offset(x, from[0], to[0]), y: offset(y, from[1], to[1]) };
 }
 
 /**
- * Pinch, Ctrl + wheel or the buttons zoom `stage` inside `root`, and dragging pans it
- * once zoomed. Until then one finger scrolls the page as usual.
+ * Pinch, Ctrl + wheel or the buttons zoom the map in `root`, and dragging pans it once
+ * it has left `start`. Until then one finger scrolls the page as usual. `draw` shows a
+ * view of it. Returns a function to go to a view.
  */
-export function attachMapZoom(root, stage, zoomIn, zoomOut) {
+export function attachMapZoom(root, draw, zoomIn, zoomOut, { start = WHOLE_MAP, most = MAX_SCALE } = {}) {
   const pointers = new Map(); // id -> [x, y] as fractions of the map
-  let view = WHOLE_MAP;
+  let view = start;
   let origin = null; // where the current gesture began
   let moved = false;
 
@@ -137,9 +138,9 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
   };
   const show = (next) => {
     view = next;
-    stage.style.transform = view.scale > 1 ? `translate(${view.x * 100}%, ${view.y * 100}%) scale(${view.scale})` : '';
-    root.classList.toggle('zoomed', view.scale > 1);
-    zoomIn.disabled = view.scale >= MAX_SCALE;
+    draw(view);
+    root.classList.toggle('zoomed', view.scale > 1 && view !== start);
+    zoomIn.disabled = view.scale >= most;
     zoomOut.disabled = view.scale <= 1;
   };
 
@@ -162,7 +163,7 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
       moved = true;
       for (const id of pointers.keys()) root.setPointerCapture(id);
     }
-    show(zoomMap(origin.view, apart / origin.apart, origin.centre, centre));
+    show(zoomMap(origin.view, apart / origin.apart, origin.centre, centre, most));
   });
   const finish = (event) => {
     if (pointers.delete(event.pointerId) && pointers.size) origin = gesture();
@@ -180,13 +181,14 @@ export function attachMapZoom(root, stage, zoomIn, zoomOut) {
     (event) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
-      show(zoomMap(view, Math.exp(-event.deltaY / 200), place(event)));
+      show(zoomMap(view, Math.exp(-event.deltaY / 200), place(event), place(event), most));
     },
     { passive: false },
   );
-  zoomIn.addEventListener('click', () => show(zoomMap(view, 2)));
-  zoomOut.addEventListener('click', () => show(zoomMap(view, 0.5)));
+  zoomIn.addEventListener('click', () => show(zoomMap(view, 2, undefined, undefined, most)));
+  zoomOut.addEventListener('click', () => show(zoomMap(view, 0.5, undefined, undefined, most)));
   show(view);
+  return show;
 }
 
 const TEXT_SCALE = 'textScale';

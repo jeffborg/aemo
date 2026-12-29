@@ -24,18 +24,19 @@ import {
   regionName,
 } from './data.js';
 import { drawChart, isGesturing } from './chart.js';
-import { PRICE_CAP, loadConstraints, loadLimitReason } from './constraints.js';
+import { PRICE_CAP, describeConstraint, loadConstraints, loadLimitReason } from './constraints.js';
 import { loadDaily, loadDays, summariseBids, summariseDemand, summariseErrors, tradingDay } from './daily.js';
 import { loadForecastRange } from './forecasts.js';
 import { askLive, combine, nextPoll } from './live.js';
 import { MAP_VIEWBOX, STATE_PATHS } from './map.js';
 import { LINKS, LINK_HOURS, AGAINST_PRICE, describeLink, describeLinks, loadLinkHistory } from './links.js';
 import { attachMenu } from './menu.js';
+import { MAP_SIZE, MOST_ZOOM, ROLES, STATES_TRANSFORM, frame, linePaths, loadLimit, loadNetwork, onScreen, placeNames, townsAt } from './network.js';
 import { attachPast, dayOf } from './past.js';
 import { loadDayNotices, loadNotices, priceEvents } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
-import { attachMapZoom, attachTextZoom } from './zoom.js';
+import { WHOLE_MAP, attachMapZoom, attachTextZoom } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
@@ -56,7 +57,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const main = $('main');
 const status = $('#status');
 
-const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, at: null, zoom: null, notices: NOTICE_PAGE, station: '', link: '', kind: 'price', search: '', fuel: '' };
+const state = { view: 'home', region: 'NEM', chart: '', market: 'ENERGY', day: null, shown: new Set(), clipSpikes: false, marks: true, at: null, zoom: null, notices: NOTICE_PAGE, station: '', link: '', limit: '', kind: 'price', search: '', fuel: '' };
 let run = 0; // increments per render, so slow loads can't draw over a newer view
 
 const mw = (value) => `${Math.round(value).toLocaleString('en-AU')} MW`;
@@ -168,7 +169,9 @@ async function renderHome(isCurrent) {
         <a class="button" href="#reserve">${icon('chart')} Week-ahead reserve</a>
       </p>`;
     const [zoomOut, zoomIn] = document.querySelectorAll('.map .zoom button');
-    attachMapZoom($('.map'), $('.stage'), zoomIn, zoomOut);
+    const stage = $('.stage');
+    const move = ({ scale, x, y }) => (stage.style.transform = scale > 1 ? `translate(${x * 100}%, ${y * 100}%) scale(${scale})` : '');
+    attachMapZoom($('.map'), move, zoomIn, zoomOut);
     $('#look-back').addEventListener('click', () => newest && goTo(newest.time - 5 * MINUTE));
     drawMap();
   }
@@ -246,6 +249,7 @@ function backLink() {
   if (state.view === 'prices') [view, name] = ['prices', 'All prices'];
   if (state.station) [view, name] = [`stations/${state.region}`, 'All stations'];
   if (state.link) [view, name] = ['links', 'All interconnectors'];
+  if (state.limit) [view, name] = ['constraints', 'All binding constraints'];
   return view ? `<a class="back" href="#${view}">‹ ${name}</a>` : '';
 }
 
@@ -1116,7 +1120,7 @@ async function renderLink(isCurrent) {
     end - LINK_HOURS * HOUR,
     end,
   );
-  const why = reason && `<a class="card said" href="#constraints"><b>What set the limit at ${formatTime(reason.time)}</b>${explanation(reason)}<small>${escapeHtml(reason.id)}</small></a>`;
+  const why = reason && `<a class="card said" href="${limitLink(reason.id)}"><b>What set the limit at ${formatTime(reason.time)}</b>${explanation(reason)}<small>${escapeHtml(reason.id)}</small></a>`;
   $('.extra').innerHTML = `${why || ''}<p class="more"><a class="button" href="#constraints">${icon('limit')} All binding constraints</a></p>
     <p class="note">The last ${LINK_HOURS} hours, every 5 minutes. The shaded range is what AEMO allowed at the time. Against price means power moved to a region at least $${AGAINST_PRICE}/MWh cheaper.</p>`;
 }
@@ -1124,22 +1128,104 @@ async function renderLink(isCurrent) {
 /** Why a constraint is there. Ones we can't put simply are shown in AEMO's words. */
 const explanation = ({ place, why }) => (why ? `<p>${escapeHtml(place ? `${place}: ${why[0].toLowerCase()}${why.slice(1)}` : `AEMO says: ${why}`)}</p>` : '<p>No description on file for this one.</p>');
 
+const limitLink = (id) => `#constraints/${encodeURIComponent(id)}`;
+const roomCost = (value) => (value > PRICE_CAP ? 'Over the cap' : `$${Math.round(value).toLocaleString('en-AU')}<small> per MW</small>`);
+
+const ROLE_NAMES = { full: 'The line it protects', trip: 'The line that might trip', out: 'Out of service' };
+
+const placedGens = ({ gens = [] }) => gens.filter((gen) => gen.length > 3);
+
+/** The lines a constraint is about, over the rest of the network, with the generators it holds back. */
+function limitMap(limit, network) {
+  if (!frame(limit, network)) return '';
+  const same = (role) => role !== 'full' && limit[role]?.lines.every((i) => limit.full?.lines.includes(i));
+  const roles = ROLES.filter((role) => limit[role] && !same(role));
+  const big = ([kv]) => kv >= 220;
+  return `<div class="map network"><svg viewBox="0 0 ${MAP_SIZE.join(' ')}" role="img" aria-label="Map of the lines and generators this limit is about">
+      <g class="world"><g transform="${STATES_TRANSFORM}">${Object.values(STATE_PATHS).map((path) => `<path class="state" d="${path}"/>`).join('')}</g>
+      <path class="grid-line" d="${linePaths(network.filter((line) => !big(line)))}"/><path class="grid-line big" d="${linePaths(network.filter(big))}"/>
+      ${roles.map((role) => `<path class="limit-line ${role}" d="${linePaths(limit[role].lines.map((i) => network[i]))}"/>`).join('')}</g><g class="marks"></g>
+    </svg><div class="zoom"><button type="button" class="whole">Whole NEM</button><button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button></div></div>
+    <div class="legend">${roles.toReversed().map((role) => `<span class="key"><i class="limit-key ${role}"></i>${ROLE_NAMES[role]}</span>`).join('')}
+      ${placedGens(limit).length ? '<span class="key"><i class="gen-key"></i>Generators it holds back</span>' : ''}</div>
+    ${limit.trip && same('trip') ? '<p class="note beside">The line that might trip runs beside the one it protects.</p>' : ''}`;
+}
+
+/** Zooming moves the lines, but dots and names are redrawn so they stay the same size. */
+function attachLimitMap(limit, network) {
+  const root = $('.map.network');
+  if (!root) return;
+  const start = frame(limit, network);
+  const [width, height] = MAP_SIZE;
+  const places = Object.values(Object.fromEntries(ROLES.toReversed().flatMap((role) => limit[role]?.places ?? []).map((place) => [place[0], place])));
+  const [whole, zoomOut, zoomIn] = root.querySelectorAll('.zoom button');
+  const draw = (view) => {
+    const { x, y } = onScreen(view);
+    const far = view.scale < Math.min(start.scale / 2.5, 5);
+    root.classList.toggle('far', far);
+    $('.world', root).setAttribute('transform', `translate(${view.x * width} ${view.y * height}) scale(${view.scale})`);
+    const near = far ? [] : places;
+    const towns = townsAt(view.scale).filter(([name]) => !near.some((place) => place[0] === name));
+    const named = placeNames([...near, ...towns], { x, y });
+    const spot = ({ name, x: cx, y: cy, left, top }, i) => {
+      const kind = i < near.length ? 'place' : 'town';
+      if (kind === 'town' && !name) return '';
+      return `<circle class="${kind}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${kind === 'place' ? 4 : 2.5}"/>${name ? `<text class="${kind}-name" x="${left.toFixed(1)}" y="${(top + 13).toFixed(1)}">${escapeHtml(name)}</text>` : ''}`;
+    };
+    const middle = [(0.5 - start.x) / start.scale, (0.5 - start.y) / start.scale];
+    $('.marks', root).innerHTML = `${placedGens(limit).map(([name, fuel, share, lat, lon]) => `<circle class="gen" cx="${x(lon).toFixed(1)}" cy="${y(lat).toFixed(1)}" r="${(4 + share / 25) * (far ? 0.6 : 1)}" style="fill:var(--${fuel})"><title>${escapeHtml(name)}</title></circle>`).join('')}
+      ${named.map(spot).join('')}
+      ${far ? `<circle class="here" cx="${((middle[0] * view.scale + view.x) * width).toFixed(1)}" cy="${((middle[1] * view.scale + view.y) * height).toFixed(1)}" r="${Math.max(14, (Math.min(width, height) / 2) * (view.scale / start.scale)).toFixed(1)}"/>` : ''}`;
+    whole.textContent = view.scale > 1 ? 'Whole NEM' : 'Zoom to it';
+  };
+  const show = attachMapZoom(root, draw, zoomIn, zoomOut, { start, most: MOST_ZOOM });
+  whole.addEventListener('click', () => show(whole.textContent === 'Whole NEM' ? WHOLE_MAP : start));
+}
+
+function heldBack({ gens = [], count = 0 }) {
+  if (!gens.length) return '<p class="note">AEMO doesn\'t list any generators for this limit. Many like this hold back the flow between regions instead.</p>';
+  return `<h2 class="chart-title">Who it holds back</h2><p class="note">How much each one adds to the limit, compared with the one that adds most.</p>
+    <table class="held"><tbody>${gens.map(([name, fuel, share]) => `<tr><th><i style="background:var(--${fuel})"></i>${escapeHtml(name)}<small>${fuelNames[fuel]}</small></th><td><span class="share"><i style="width:${share}%"></i></span></td><td>${share}%</td></tr>`).join('')}</tbody></table>
+    ${count > gens.length ? `<p class="note">And ${count - gens.length} more that add less.</p>` : ''}`;
+}
+
+async function renderConstraint(isCurrent) {
+  const { limit: id } = state;
+  if (!$('.said')) {
+    // The page works without its map, and the map works without the description
+    const [{ place, why, affects, wording }, limit, network] = await Promise.all([describeConstraint(id), loadLimit(id).catch(() => null), loadNetwork().catch(() => null)]);
+    if (!isCurrent()) return;
+    main.innerHTML = `${backLink()}<h2 class="chart-title">${escapeHtml(place || id)}</h2>
+      <div class="said card">${why ? `<p>${escapeHtml(place ? why : `AEMO says: ${why}`)}</p>` : '<p>No description on file for this one.</p>'}<p class="now-cost"></p></div>
+      ${limit && network ? limitMap(limit, network) : ''}
+      <div class="extra">${limit || wording ? heldBack(limit ?? {}) : ''}
+      ${wording ? `<details class="data-table"><summary>AEMO's own description</summary><p class="note">${escapeHtml(wording)}</p><p class="note">${[id, affects].filter(Boolean).map(escapeHtml).join(' · ')}</p></details>` : ''}
+      <p class="note">Lines are matched by name to <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>, so a few may be wrong or missing. Parallel lines can look like one.</p></div>`;
+    if (limit && network) attachLimitMap(limit, network);
+  }
+  const { time, main: first, rest } = await loadConstraints(state.at);
+  if (!isCurrent()) return;
+  const now = [...first, ...rest].find((each) => each.id === id);
+  setHtml($('.now-cost'), now ? `At ${formatTime(time)}, more room was worth <b>${roomCost(now.cost)}</b>.` : `It wasn't limiting anything at ${formatTime(time)}.`);
+}
+
 async function renderConstraints(isCurrent) {
+  if (state.limit) return renderConstraint(isCurrent);
   if (!$('.limits')) main.innerHTML = `${backLink()}<p class="updated">Loading…</p>
-      <div class="extra"><p class="note">These network limits changed which generators ran. The dollar figure isn't a price anyone pays. It's what one more megawatt of room would have saved, each hour.</p>
+      <div class="extra"><p class="note">These network limits changed which generators ran. The dollar figure isn't a price anyone pays. It's what one more megawatt of room would have saved, each hour. Tap one to see where it is and who it holds back.</p>
       <details class="data-table"><summary>Why are they so high?</summary><p class="note">When a line is full, cheap generators behind it are held back and dearer ones elsewhere run instead. Generators can bid as low as -$1,000/MWh to be sure of running. If the region's price is $80, an extra megawatt from one of them saves $80 plus $1,000, so $1,080. Limits that affect several places at once can cost more.</p></details></div>
       <div class="limits"></div><div class="extra rest"></div>`;
   const { time, main: first, rest, frequency } = await loadConstraints(state.at);
   if (!isCurrent()) return;
   updated(`Dispatch interval ${formatDateTime(time)}, NEM time`);
-  const cost = (value) => (value > PRICE_CAP ? 'Over the cap' : `$${Math.round(value).toLocaleString('en-AU')}<small> per MW</small>`);
   const linkNames = (ids) => ids.map((id) => LINKS[id]).filter(Boolean).map(({ from, to }) => `${regionName(from)} – ${regionName(to)}`);
   const card = ({ id, cost: value, place, why, affects, links }) => {
     const set = linkNames(links);
-    return `<div class="card"><span class="row"><b>${escapeHtml(place || id)}</b><span>${cost(value)}</span></span>
+    const tag = why ? 'a' : 'div';
+    return `<${tag} class="card"${why ? ` href="${limitLink(id)}"` : ''}><span class="row"><b>${escapeHtml(place || id)}</b><span>${roomCost(value)}</span></span>
       ${why ? `<span>${escapeHtml(place ? why : `AEMO says: ${why}`)}</span>` : ''}
       ${set.length ? `<span>This set the ${set.join(' and ')} limit${set.length > 1 ? 's' : ''}.</span>` : ''}
-      <small>${[!set.length && affects && affects !== 'Other' && affects, place && id, !why && 'No description on file'].filter(Boolean).map(escapeHtml).join(' · ')}</small></div>`;
+      <small>${[!set.length && affects && affects !== 'Other' && affects, place && id, !why && 'No description on file'].filter(Boolean).map(escapeHtml).join(' · ')}</small></${tag}>`;
   };
   setHtml($('.limits'), first.map(card).join('') || '<p class="loading">No network limits were in play</p>');
   setHtml(
@@ -1379,7 +1465,7 @@ async function pollLive() {
 async function render() {
   const id = ++run;
   const isCurrent = () => id === run;
-  $('h1').textContent = state.link ? `${regionName(LINKS[state.link].from)} – ${regionName(LINKS[state.link].to)} flow` : TITLES[state.view];
+  $('h1').textContent = state.link ? `${regionName(LINKS[state.link].from)} – ${regionName(LINKS[state.link].to)} flow` : state.limit ? 'Binding constraint' : TITLES[state.view];
   $('#tabs').hidden = Boolean(state.station) || ['home', 'notices', 'links', 'constraints', 'grid'].includes(state.view) || (state.view === 'prices' && !state.chart);
   showPast(state.at, LOOKS_BACK.includes(state.view));
   drawTabs();
@@ -1408,9 +1494,10 @@ function navigate() {
   const next = VIEWS[view] ? view : 'home';
   const nextStation = next === 'stations' && chart ? decodeURIComponent(chart) : '';
   const nextLink = next === 'links' && LINKS[region] ? region : '';
+  const nextLimit = next === 'constraints' && region ? decodeURIComponent(region) : '';
   // Prices start with an overview, and picking a region there opens a chart
   const nextChart = next === 'prices' && TABS.includes(region) ? (CHARTS[chart] ? chart : 'price') : '';
-  if (next !== state.view || nextChart !== state.chart || nextStation !== state.station || nextLink !== state.link || !main.childElementCount) {
+  if (next !== state.view || nextChart !== state.chart || nextStation !== state.station || nextLink !== state.link || nextLimit !== state.limit || !main.childElementCount) {
     state.day = null;
     state.zoom = null;
     state.shown.clear();
@@ -1423,6 +1510,7 @@ function navigate() {
   state.chart = nextChart;
   state.station = nextStation;
   state.link = nextLink;
+  state.limit = nextLimit;
   state.kind = next === 'forecasts' && chart === 'demand' ? 'demand' : 'price';
   if (MARKETS.some(([id]) => id === market)) state.market = market;
   else if (nextChart) state.market = 'ENERGY';

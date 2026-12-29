@@ -156,6 +156,24 @@ nav a[aria-current] { color: #fff; }
 .stage { position: relative; transform-origin: 0 0; }
 .stage > svg { display: block; width: 100%; aspect-ratio: 440 / 600; }
 .map path { fill: var(--state); stroke: var(--outline); stroke-width: 1.2; }
+.network { background: var(--card); margin-top: 12px; }
+.beside { padding: 0 16px; text-align: center; }
+.network > svg { display: block; width: 100%; aspect-ratio: 440 / 400; }
+.map.network path { fill: none; stroke: var(--muted); stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.map.network .state { fill: var(--page); stroke-width: 1; opacity: .8; }
+.network.far .grid-line:not(.big) { display: none; }
+.network .here { fill: none; stroke: var(--limit); stroke-width: 2.5; }
+.network .town { fill: var(--muted); }
+.network .grid-line { stroke-width: .7; opacity: .45; }
+.network .grid-line.big { stroke-width: 1.4; opacity: .6; }
+.map.network .limit-line { stroke-width: 4; }
+.map.network .full { stroke: var(--limit); stroke-width: 5; }
+.map.network .trip { stroke: var(--yellow); stroke-dasharray: 8 4; }
+.map.network .out { stroke-dasharray: 2 4; }
+.network .gen, .network .place { stroke: var(--card); stroke-width: 1.5; }
+.network .place { fill: var(--text); }
+.network text { fill: var(--text); font-size: 14px; font-weight: 500; paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
+.network .town-name { fill: var(--muted); font-size: 12.5px; font-weight: 400; }
 .card { background: var(--card); border-radius: 5px; box-shadow: 0 2px 5px #0003; text-align: center; }
 .overlay { font-size: clamp(11.5px, 3.25cqw, 18px); }
 .overlay .card { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; }
@@ -287,7 +305,16 @@ th i { margin-right: 8px; vertical-align: -1px; }
   background: var(--card); color: inherit; border: 1px solid var(--rule); border-radius: 5px; font: inherit; cursor: pointer;
 }
 .map .zoom { position: absolute; right: 0; bottom: 4px; }
+/* Tasmania is on the right */
+.map.network .zoom { right: auto; left: 0; }
 .zoom button:disabled { opacity: .45; cursor: default; }
+.key i.limit-key { width: 20px; background: var(--limit); }
+.key i.limit-key.trip { background: repeating-linear-gradient(90deg, var(--yellow) 0 6px, transparent 6px 9px); }
+.key i.limit-key.out { background: repeating-linear-gradient(90deg, var(--muted) 0 2px, transparent 2px 5px); }
+.key i.gen-key { width: 12px; height: 12px; border-radius: 50%; background: var(--solar); }
+.held small { display: block; padding-left: 20px; font-weight: 400; }
+.held .share { display: block; width: 72px; margin-left: auto; }
+.held .share i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--blue); }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; padding: 4px 0; }
 .key {
   display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 8px;
