@@ -772,6 +772,25 @@ test('output against target shows each fuel, and the biggest misses', async ({ p
   await expect(page.locator('.updated')).toContainText('from 20/12/2026 04:00');
 });
 
+test('pointing at a stacked chart picks out that band in the tooltip', async ({ page }) => {
+  await page.goto('/#bids/NSW1');
+  const plot = page.locator('.plot svg').first();
+  await expect(plot.locator('.layer')).toHaveCount(6);
+  const box = await plot.boundingBox();
+  const pointed = page.locator('.tip-row.pointed');
+  const at = (y) => plot.dispatchEvent('pointermove', { pointerType: 'mouse', clientX: box.x + box.width / 2, clientY: y });
+
+  await at(box.y + box.height - 42);
+  await expect(pointed).toHaveCount(1);
+  await expect(pointed).toContainText('Below $0');
+  await expect(plot.locator('.layer.faded')).toHaveCount(5);
+
+  // Above the stack there is no band to name
+  await at(box.y + 1);
+  await expect(pointed).toHaveCount(0);
+  await expect(plot.locator('.layer.faded')).toHaveCount(0);
+});
+
 test('generator bids show what was on offer at each price', async ({ page }) => {
   await page.goto('/#prices/SA1');
   await page.locator('main').getByRole('link', { name: 'Generator bids' }).click();

@@ -264,15 +264,17 @@ dialog form > button { align-self: flex-end; min-height: 48px; padding: 0 20px; 
 .plot .mark-label { fill: #15191e; font-size: 12px; font-weight: 700; }
 .dashed { stroke-dasharray: 5 4; }
 .layer { stroke: var(--page); stroke-width: 1; }
+.layer.faded { opacity: .4; }
 .dot { stroke: var(--page); stroke-width: 2; }
 .tip {
   position: absolute; top: 12px; pointer-events: none; width: max-content; max-width: 280px;
   background: var(--card); border-radius: 5px; box-shadow: 0 2px 8px #0005; padding: 8px 10px; font-size: .8rem;
 }
 .tip-row { display: flex; align-items: center; gap: 6px; }
+.tip-row.pointed { margin: 0 -6px; padding: 0 6px; background: var(--text); color: var(--card); border-radius: 4px; font-weight: 700; }
 .tip-row b { margin-left: auto; padding-left: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tip i, .key i, th i { display: inline-block; flex: none; width: 14px; height: 4px; border-radius: 2px; }
-.key i.block, th i { width: 12px; height: 12px; }
+.tip i.block, .key i.block, th i { width: 12px; height: 12px; }
 th i { margin-right: 8px; vertical-align: -1px; }
 .hint { font-size: 14px !important; }
 .selection { fill: var(--blue); opacity: .25; }
