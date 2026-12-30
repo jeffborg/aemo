@@ -80,6 +80,12 @@ python3 tools/build_constraints.py
 python3 -m tools.build_network
 ```
 
+The app icons and the iPhone and iPad launch screens are drawn by a script, which also lists the launch screens in `web/index.html`. An iPhone or iPad only shows one that fits it exactly, so add new models to the sizes at the top of it:
+
+```bash
+npx playwright install chromium && node tools/build_icons.mjs
+```
+
 ### Daily data
 
 AEMO's next-day files are too big for a phone (up to 330 MB unzipped), so `.github/workflows/daily.yml` boils each day down to about 80 KB and commits it to `web/data`, keeping 28 days. Cloudflare then publishes it with the site. To run it by hand:
