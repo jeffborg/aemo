@@ -36,7 +36,7 @@ import { attachPast, dayOf } from './past.js';
 import { loadDayNotices, loadNotices, priceEvents } from './notices.js';
 import { loadStationHistory, loadStations } from './stations.js';
 import { DAY, HOUR, MINUTE, formatDate, formatDateTime, formatTime, isoDate, nemNow, startOfDay } from './time.js';
-import { WHOLE_MAP, attachMapZoom, attachTextZoom, zoomMap } from './zoom.js';
+import { WHOLE_MAP, attachMapZoom, attachTextZoom, blockPageZoom, zoomMap } from './zoom.js';
 
 // Everything except the live dispatch, which has its own faster schedule
 const REFRESH = 120_000;
@@ -1694,6 +1694,7 @@ window.addEventListener('resize', () => {
   width = innerWidth;
   render();
 });
+blockPageZoom();
 attachMenu($('#menu-button'), $('#menu'));
 navigate();
 pollLive();
