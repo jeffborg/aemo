@@ -1,6 +1,7 @@
 name: Daily data
 
-# AEMO publishes the last of its next-day files at about 05:05 NEM time. The second run catches a late one.
+# worker/timer.mjs starts this at 05:20 and 08:20 NEM time. The schedule is a backup, as GitHub's can run hours
+# late or not at all. A run with nothing new to add does nothing.
 on:
   workflow_dispatch: {}
   schedule:
