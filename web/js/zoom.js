@@ -191,14 +191,6 @@ export function attachMapZoom(root, draw, zoomIn, zoomOut, { start = WHOLE_MAP, 
   return show;
 }
 
-/**
- * Safari on iPhones and iPads can still zoom the page during a scroll, whatever the styles say.
- * It alone sends these events, and the map, charts and text don't use them.
- */
-export function blockPageZoom() {
-  for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
-}
-
 const TEXT_SCALE = 'textScale';
 const TEXT_LIMITS = [0.8, 2.5];
 

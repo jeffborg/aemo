@@ -435,17 +435,6 @@ test('pinching the home tab zooms the map, never the page', async ({ page, brows
   expect(panned.y - before.y).toBeCloseTo(60, 0);
 });
 
-test("Safari's own pinch is blocked, on the bars and the page", async ({ page }) => {
-  await page.goto('/#notices');
-  await expect(page.locator('.notices .card').first()).toBeVisible();
-  for (const place of ['h1', 'nav a', '.notices .card']) {
-    const blocked = await page.locator(place).first().evaluate((node) =>
-      ['gesturestart', 'gesturechange'].every((type) => !node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))),
-    );
-    expect(blocked).toBe(true);
-  }
-});
-
 test('one finger scrolls the page past an unzoomed map', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium' || !test.info().project.use.hasTouch, 'needs scripted touches');
   await page.goto('/');
