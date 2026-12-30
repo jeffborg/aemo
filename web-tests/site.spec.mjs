@@ -463,6 +463,22 @@ test('can be installed as an app', async ({ page, browserName }) => {
   expect(installabilityErrors.map((e) => e.errorId).filter((id) => id !== 'in-incognito')).toEqual([]);
 });
 
+test('each launch screen fits its device exactly', async ({ page }) => {
+  await page.goto('/');
+  const links = await page.locator('link[rel=apple-touch-startup-image]').evaluateAll((all) => all.map(({ href, media }) => ({ href, media })));
+  expect(links.length).toBeGreaterThan(20);
+  const sizes = await page.evaluate((hrefs) => Promise.all(hrefs.map(async (src) => {
+    const image = Object.assign(new Image(), { src });
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  })), links.map(({ href }) => href));
+  links.forEach(({ media }, i) => {
+    const [width, height, ratio] = media.match(/\d+/g).map((n) => n * 1);
+    const upright = [width * ratio, height * ratio];
+    expect(sizes[i]).toEqual(media.includes('landscape') ? upright.reverse() : upright);
+  });
+});
+
 test('market notices list newest first and open in full', async ({ page }) => {
   await page.goto('/');
   await page.locator('main').getByRole('link', { name: 'Market notices' }).click();
