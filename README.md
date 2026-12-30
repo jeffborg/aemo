@@ -88,6 +88,13 @@ AEMO's next-day files are too big for a phone (up to 330 MB unzipped), so `.gith
 python3 -m tools.build_daily
 ```
 
+`worker/timer.mjs` starts that job each morning from Cloudflare, as GitHub's own schedule isn't reliable. It needs a GitHub token:
+
+1. On GitHub, make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for this repository only, with **Actions: Read and write**.
+2. On Cloudflare, open the `aemo` Worker > Settings > Variables and Secrets, and add it as a secret called `GITHUB_TOKEN`.
+
+When the token expires, make a new one and replace the secret. Failed runs show under the Worker's cron events.
+
 ## Previous version
 
 `src/aemo_forecast` is the earlier Python generator that rendered static charts on a schedule. It is no longer published. Its original documentation follows.

@@ -1,9 +1,15 @@
-# Cloudflare serves web/ as static files, with no Worker code.
+# Cloudflare serves web/ as static files. The Worker code only starts the daily data job.
 name = "aemo"
+main = "worker/timer.mjs"
 compatibility_date = "2026-12-01"
 
 [assets]
 directory = "web"
+binding = "ASSETS"
+
+# In UTC, so 05:20 and 08:20 NEM time. AEMO's last file lands by about 05:12, and the second catches a late one.
+[triggers]
+crons = ["20 19 * * *", "20 22 * * *"]
 
 # Pull request previews need this block, even empty
 [previews]
